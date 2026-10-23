@@ -1,0 +1,31 @@
+<!-- domain_history.html -->
+{% extends 'base.html' %}
+
+{% block content %}
+<h2>Riwayat Status Domain: {{ domain.nama }}</h2>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
+
+<table class="table">
+  <thead>
+    <tr>
+      <th>Status</th>
+      <th>HTTP Status</th>
+      <th>Waktu</th>
+      <th>Keterangan</th>
+
+    </tr>
+  </thead>
+  <tbody>
+    {% for record in history %}
+      <tr>
+        <td>{{ record.status }}</td>
+        <td>{{ record.http_status if record.http_status else 'N/A' }}</td>
+        <td>{{ record.timestamp.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+        <td>{{ record.status }}</td>
+      </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<a href="{{ url_for('dashboard') }}" class="btn btn-primary">Kembali ke Dashboard</a>
+{% endblock %}

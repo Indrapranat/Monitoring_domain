@@ -1,0 +1,15 @@
+# Environment / secrets
+.env
+
+# Virtual environments
+env/
+venv/
+.venv/
+myenv/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Logs
+*.log

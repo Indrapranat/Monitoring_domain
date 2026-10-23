@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Laporan {{ report_type.capitalize() }}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
+</head>
+<body>
+    <div class="container">
+        <h1>Laporan {{ report_type.capitalize() }}</h1>
+        
+        <!-- Tampilkan statistik tambahan -->
+        <p>Jumlah Domain Aktif: {{ active_count }}</p>
+        <p>Jumlah Domain Tidak Aktif: {{ inactive_count }}</p>
+
+        <table>
+            <thead>
+                <tr>
+                    <th>Timestamp</th>
+                    <th>Domain</th>
+                    <th>Status</th>
+                    <th>HTTP Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for record in history %}
+                <tr>
+                    <td>{{ record.timestamp }}</td>
+                    <td>{{ record.domain.nama }}</td>  <!-- Menampilkan nama domain -->
+                    <td>{{ record.status }}</td>
+                    <td>{{ record.http_status }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        <a href="{{ url_for('dashboard') }}">Kembali ke Dashboard</a>
+    </div>
+</body>
+</html>

@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Add Domain</title>
+    <link rel="stylesheet" href="https://maxcdn.bootstrapcdn.com/bootstrap/4.0.0/css/bootstrap.min.css">
+</head>
+<body>
+    <div class="container">
+        <h2>Add Domain</h2>
+        <form method="POST" action="{{ url_for('add_domain') }}">
+            <div class="form-group">
+                <label for="nomor">Nomor:</label>
+                <input type="number" class="form-control" id="nomor" name="nomor" required>
+            </div>
+            <div class="form-group">
+                <label for="nama">Domain Name:</label>
+                <input type="text" class="form-control" id="nama" name="nama" required>
+            </div>
+            <button type="submit" class="btn btn-primary">Add Domain</button>
+        </form>
+    </div>
+</body>
+</html>
