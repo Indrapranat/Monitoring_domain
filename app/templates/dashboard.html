@@ -1,268 +1,236 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta http-equiv="X-UA-Compatible" content="IE=edge">
-  <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
-  <meta name="description" content="">
-  <meta name="author" content="">
-  <title>Dashboard</title>
+{% extends '_app_base.html' %}
+{% from '_macros.html' import status_badge, severity_dot, uptime_bar, rt, rule_chip, card, card_header %}
 
-  <link rel="stylesheet" href="https://maxcdn.bootstrapcdn.com/bootstrap/4.0.0/css/bootstrap.min.css">
-  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css" rel="stylesheet" type="text/css">
-  <link href="https://cdn.datatables.net/1.10.16/css/dataTables.bootstrap4.min.css" rel="stylesheet">
-  <link href="{{ url_for('static', filename='css/sb-admin.css') }}" rel="stylesheet">
-</head>
-<body class="fixed-nav sticky-footer bg-dark" id="page-top">
+{% block title %}Dashboard{% endblock %}
+{% block breadcrumb %}<span class="tw-text-sm tw-text-slate-500">Dashboard</span>{% endblock %}
+{% block page_title %}Ringkasan Monitoring{% endblock %}
+{% block page_subtitle %}Klasifikasi terkini semua domain · tampilan diperbarui tiap 30 detik
+  <span class="tw-text-slate-400">(terakhir <span id="refresh-time">—</span>)</span>{% endblock %}
+{% block page_actions %}
+  <form method="POST" action="{{ url_for('check_now') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="btn tw-bg-white tw-border tw-border-slate-200 tw-font-medium"><i class="bi bi-arrow-repeat me-1"></i>Cek sekarang</button>
+  </form>
+  <a href="{{ url_for('add_domain') }}" class="btn btn-primary tw-font-semibold"><i class="bi bi-plus-lg me-1"></i>Tambah Domain</a>
+{% endblock %}
 
-  <!-- Navigation-->
-  <nav class="navbar navbar-expand-lg navbar-dark bg-dark fixed-top" id="mainNav">
-    <a class="navbar-brand" href="index.html"></a>
-    <button class="navbar-toggler navbar-toggler-right" type="button" data-toggle="collapse" data-target="#navbarResponsive" aria-controls="navbarResponsive" aria-expanded="false" aria-label="Toggle navigation">
-      <span class="navbar-toggler-icon"></span>
-    </button>
-    <div class="collapse navbar-collapse" id="navbarResponsive">
-      <ul class="navbar-nav">
-        <li class="nav-item">
-          <a class="nav-link" href="/logout">
-            <i class="fa fa-sign-out"></i> Logout
-          </a>
-        </li>
-      </ul>
-      <ul class="navbar-nav navbar-sidenav" id="exampleAccordion">
-        <li class="nav-item" data-toggle="tooltip" data-placement="right" title="Dashboard">
-          <a class="nav-link" href="/dashboard">
-            <i class="fa fa-fw fa-dashboard"></i>
-            <span class="nav-link-text">Dashboard</span>
-          </a>
-        </li>
-        <li class="nav-item" data-toggle="tooltip" data-placement="right" title="Add Domain">
-          <a class="nav-link" href="/add_domain">
-            <i class="fa fa-fw fa-plus"></i>
-            <span class="nav-link-text">Add Domain</span>
-          </a>
-        </li>
-      </ul>
+{% block content %}
+{% set total = domains | length %}
+
+<!-- Kartu klasifikasi -->
+<div class="row g-4 tw-mb-8">
+  {% set cards = [
+    ('Total Domain', total, 'bi-globe2', 'brand', 'stat-total', 'domain dipantau'),
+    ('Normal', counts['Normal'], 'bi-check-circle-fill', 'emerald', 'stat-Normal', 'sehat & responsif'),
+    ('Warning', counts['Warning'], 'bi-exclamation-triangle-fill', 'amber', 'stat-Warning', 'lambat / error klien'),
+    ('Critical', counts['Critical'], 'bi-x-octagon-fill', 'rose', 'stat-Critical', 'tidak dapat diakses / error server'),
+  ] %}
+  {% for label, value, icon, color, id, hint in cards %}
+  <div class="col-6 col-xl-3">
+    <div class="tw-h-full tw-rounded-2xl tw-border tw-border-slate-200 tw-bg-white tw-p-5">
+      <div class="tw-flex tw-items-center tw-justify-between">
+        <span class="tw-text-sm tw-font-medium tw-text-slate-500">{{ label }}</span>
+        <span class="tw-grid tw-place-items-center tw-w-9 tw-h-9 tw-rounded-lg tw-bg-{{ color }}-50 tw-text-{{ color }}-600"><i class="bi {{ icon }}"></i></span>
+      </div>
+      <div id="{{ id }}" class="tw-mt-3 tw-text-3xl tw-font-bold tw-tabular-nums tw-text-slate-900">{{ value }}</div>
+      <div class="tw-mt-1 tw-text-xs tw-text-slate-400">{{ hint }}</div>
     </div>
-  </nav>
-  <div class="content-wrapper">
-    <div class="container-fluid">
-
-      <!-- Breadcrumbs-->
-      <ol class="breadcrumb">
-        <li class="breadcrumb-item">
-          <a href="#">Dashboard</a>
-        </li>
-        <li class="breadcrumb-item active">My Dashboard</li>
-      </ol>
-
-      <div class="card mb-3">
-        <div class="card-header">
-          <i class="fa fa-bar-chart"></i> Domain Statistics
-        </div>
-        <div class="card-body">
-          <div class="row">
-            <div class="col-md-6">
-              <div class="stat-item">
-                <p>Total Active Domains:</p>
-                <h4>{{ active_domains }}</h4>
-              </div>
-            </div>
-            <div class="col-md-6">
-              <div class="stat-item">
-                <p>Total Inactive Domains:</p>
-                <h4>{{ inactive_domains }}</h4>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      
-      <div id="notification-container">
-        {% for notification in notifications %}
-        <div class="alert alert-info">
-          <strong>{{ notification.message }}</strong><br>
-          <small>{{ notification.created_at }}</small>
-        </div>
-        {% endfor %}
-      </div>
-
-      <!-- Domain Table-->
-      <div class="card mb-3">
-        <div class="card-header">
-          <i class="fa fa-table"></i> Domain List
-        </div>
-        <div class="card-body">
-          <div class="table-responsive">
-            <table class="table table-bordered" id="dataTable" width="100%" cellspacing="0">
-              <thead>
-                <tr>
-                  <th>Nomor</th>
-                  <th>Domain</th>
-                  <th>Status</th>
-                  <th>Actions</th>
-                  <th>Riwayat</th>
-                </tr>
-              </thead>
-              <tbody>
-                {% for domain in domains %}
-                <tr>
-                  <td>{{ domain.nomor }}</td>
-                  <td>{{ domain.nama }}</td>
-                  <td>{{ domain.status }}</td>
-                  <td>
-                    <a href="{{ url_for('edit_domain', id=domain.id) }}" class="btn btn-warning btn-sm">Edit</a>
-                    <a href="#" class="btn btn-danger btn-sm" onclick="deleteDomain('{{ domain.id }}')">Delete</a>
-                  </td>
-                  <td><a href="{{ url_for('domain_history', id=domain.id) }}" class="btn btn-info">Lihat Riwayat</a></td>
-                </tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          </div>
-        </div>
-        <div class="card-footer small text-muted">Updated at <span id="session-update-time"></span></div>
-      </div>
-    </div>
-
-    <footer class="sticky-footer">
-      <div class="container">
-        <div class="text-center">
-          <small>Copyright © Your Website 2018</small>
-        </div>
-      </div>
-    </footer>
-
-    <!-- Bootstrap core JavaScript-->
-    <script src="https://code.jquery.com/jquery-3.2.1.slim.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/popper.js/1.12.9/umd/popper.min.js"></script>
-    <script src="https://maxcdn.bootstrapcdn.com/bootstrap/4.0.0/js/bootstrap.min.js"></script>
-    <script src="https://cdn.datatables.net/1.10.16/js/jquery.dataTables.min.js"></script>
-    <script src="https://cdn.datatables.net/1.10.16/js/dataTables.bootstrap4.min.js"></script>
-    
-    <!-- Custom scripts for this page-->
-    <script>
-      $(document).ready(function() {
-        $('#dataTable').DataTable();
-      });
-
-      function deleteDomain(id) {
-    if (confirm("Are you sure you want to delete this domain?")) {
-        fetch(`/delete-domain/${id}`, {
-            method: 'DELETE',  // Menggunakan metode DELETE
-            headers: {
-                'Content-Type': 'application/json'  // Menambahkan header yang tepat
-            }
-        })
-        .then(response => {
-            if (response.status === 200) {
-                alert("Domain successfully deleted");
-                location.reload();  // Memuat ulang halaman untuk memperbarui data
-            } else {
-                alert("Failed to delete domain");
-            }
-        })
-        .catch(error => {
-            console.error('Error:', error);
-            alert("An error occurred while deleting the domain");
-        });
-    }
-}
-    </script>
-<script>
-  let lastDomainStatuses = {};
-
-  async function fetchDomainStatuses() {
-    try {
-      const response = await fetch('/api/domain-status');
-      if (!response.ok) throw new Error('Failed to fetch domain statuses');
-      
-      const data = await response.json();
-      updateDomainTable(data);
-      checkForStatusChanges(data);
-    } catch (error) {
-      console.error('Error fetching domain statuses:', error);
-    }
-  }
-
-  function updateDomainTable(domains) {
-    const tableBody = document.querySelector("#dataTable tbody");
-    tableBody.innerHTML = ''; // Clear the table
-    domains.forEach(domain => {
-      const row = document.createElement('tr');
-      row.innerHTML = `
-        <td>${domain.nomor}</td>
-        <td>${domain.nama}</td>
-        <td>${domain.status}</td>
-        <td>
-          <a href="/edit-domain/${domain.id}" class="btn btn-warning btn-sm">Edit</a>
-          <a href="#" class="btn btn-danger btn-sm" onclick="deleteDomain('${domain.id}')">Delete</a>
-        </td>
-      `;
-      tableBody.appendChild(row);
-    });
-  }
-
-  function checkForStatusChanges(domains) {
-    domains.forEach(domain => {
-      const previousStatus = lastDomainStatuses[domain.id];
-      if (previousStatus && previousStatus !== domain.status) {
-        showNotification(`Domain ${domain.nama} status changed to ${domain.status}`);
-      }
-      lastDomainStatuses[domain.id] = domain.status; // Update the last known status
-    });
-  }
-
-  function showNotification(message) {
-    const notification = document.createElement('div');
-    notification.className = 'alert alert-info';
-    notification.textContent = message;
-    document.body.appendChild(notification);
-
-    setTimeout(() => {
-      notification.remove();
-    }, 5000); // Remove after 5 seconds
-  }
-
-  // Poll for domain status updates every 30 seconds
-  setInterval(fetchDomainStatuses, 30000);
-  fetchDomainStatuses(); // Initial fetch
-
-  // Notifications logic
-  async function fetchNotifications() {
-    try {
-      const response = await fetch('/api/notifications');
-      if (!response.ok) throw new Error('Failed to fetch notifications');
-
-      const notifications = await response.json();
-      updateNotificationList(notifications);
-    } catch (error) {
-      console.error('Error fetching notifications:', error);
-    }
-  }
-
-  function updateNotificationList(notifications) {
-    const notificationContainer = document.getElementById('notification-container');
-    notificationContainer.innerHTML = ''; // Clear existing notifications
-
-    notifications.forEach(notification => {
-      const notificationElement = document.createElement('div');
-      notificationElement.className = 'alert alert-info';
-      notificationElement.innerHTML = `
-        <strong>${notification.message}</strong><br>
-        <small>${notification.created_at}</small>
-      `;
-      notificationContainer.appendChild(notificationElement);
-    });
-  }
-
-  // Poll for notifications every 30 seconds
-  setInterval(fetchNotifications, 30000);
-  fetchNotifications(); // Initial fetch
-</script>
-
-
   </div>
-</body>
-</html>
+  {% endfor %}
+</div>
+
+<!-- Insiden terbuka -->
+{% if open_incidents %}
+<div class="tw-mb-8 tw-rounded-2xl tw-border tw-border-rose-200 tw-bg-rose-50/60">
+  <div class="tw-flex tw-items-center tw-justify-between tw-gap-3 tw-px-5 tw-py-4">
+    <h2 class="tw-m-0 tw-flex tw-items-center tw-gap-2 tw-text-base tw-font-semibold tw-text-rose-900">
+      <i class="bi bi-exclamation-octagon-fill tw-text-rose-500"></i> {{ open_incidents | length }} insiden terbuka
+    </h2>
+    <a href="{{ url_for('incidents', state='open') }}" class="tw-text-sm tw-font-medium tw-text-rose-700">Lihat semua</a>
+  </div>
+  <ul class="tw-list-none tw-m-0 tw-p-0">
+    {% for inc in open_incidents[:5] %}
+    <li class="tw-flex tw-flex-wrap tw-items-center tw-gap-x-4 tw-gap-y-1 tw-border-t tw-border-rose-100 tw-px-5 tw-py-3 tw-text-sm">
+      {{ status_badge(inc.severity) }}
+      <a href="{{ url_for('domain_history', id=inc.domain_id) }}" class="tw-font-semibold tw-text-slate-900 tw-no-underline hover:tw-text-brand-600">{{ inc.domain.nama | host }}</a>
+      <span class="tw-text-slate-600">{{ inc.cause }}</span>
+      <span class="tw-ml-auto tw-text-xs tw-text-slate-500">sejak {{ inc.started_at.strftime('%d/%m %H:%M') }} · {{ inc.duration | duration }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+<div class="row g-4">
+  <!-- Tabel domain -->
+  <div class="col-12">
+    {% call card() %}
+      {% call card_header('Daftar Domain') %}
+        <div class="tw-relative">
+          <i class="bi bi-search tw-absolute tw-left-3 tw-top-1/2 -tw-translate-y-1/2 tw-text-slate-400 tw-text-sm"></i>
+          <input id="domain-search" type="search" class="form-control form-control-sm tw-pl-8" placeholder="Cari domain..." aria-label="Cari domain">
+        </div>
+        <select id="status-filter" class="form-select form-select-sm tw-w-auto" aria-label="Filter status">
+          <option value="">Semua status</option>
+          <option>Normal</option><option>Warning</option><option>Critical</option>
+        </select>
+      {% endcall %}
+
+      {% if domains %}
+      <div class="table-responsive">
+        <table class="table table-hover align-middle tw-m-0 tw-text-sm" id="domain-table">
+          <thead class="tw-text-xs tw-uppercase tw-tracking-wide">
+            <tr>
+              <th>No</th><th>Domain</th><th>Status</th><th>Aturan</th><th>HTTP</th>
+              <th class="tw-text-end">Respons</th><th>Uptime 24j</th><th>Cek</th><th class="tw-text-end">Aksi</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for domain in domains %}
+            {% set last = latest.get(domain.id) %}
+            <tr data-id="{{ domain.id }}" data-status="{{ domain.status }}" data-name="{{ domain.nama | lower }}">
+              <td class="tw-text-slate-400 tw-tabular-nums">{{ domain.nomor or '—' }}</td>
+              <td class="tw-max-w-[14rem]">
+                <a href="{{ url_for('domain_history', id=domain.id) }}" class="tw-block tw-truncate tw-font-medium tw-text-slate-900 tw-no-underline hover:tw-text-brand-600" title="{{ domain.nama }}">{{ domain.nama | host }}</a>
+              </td>
+              <td class="js-status">{{ status_badge(domain.status) }}</td>
+              <td class="js-rule">{{ rule_chip(last.rule_code if last else None) }}</td>
+              <td class="js-http tw-font-mono tw-text-xs tw-text-slate-500 tw-whitespace-nowrap">{{ (last.http_status if last else '') or '—' }}</td>
+              <td class="js-rt tw-text-end tw-text-xs tw-tabular-nums tw-whitespace-nowrap tw-text-slate-600">{{ rt(last.response_time_ms if last else None) }}</td>
+              <td>{{ uptime_bar(uptime.get(domain.id)) }}</td>
+              <td class="js-checked tw-text-xs tw-text-slate-500 tw-tabular-nums">{{ last.timestamp.strftime('%H:%M:%S') if last else '—' }}</td>
+              <td class="tw-text-end tw-whitespace-nowrap">
+                <a href="{{ url_for('domain_history', id=domain.id) }}" class="btn btn-sm btn-light" title="Riwayat" aria-label="Riwayat {{ domain.nama }}"><i class="bi bi-graph-up"></i></a>
+                <a href="{{ url_for('edit_domain', id=domain.id) }}" class="btn btn-sm btn-light" title="Edit" aria-label="Edit {{ domain.nama }}"><i class="bi bi-pencil"></i></a>
+                <button type="button" class="btn btn-sm btn-light tw-text-rose-600 js-delete" data-id="{{ domain.id }}" data-name="{{ domain.nama }}" title="Hapus" aria-label="Hapus {{ domain.nama }}"><i class="bi bi-trash"></i></button>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p id="no-result" class="tw-hidden tw-m-0 tw-p-8 tw-text-center tw-text-sm tw-text-slate-500">Tidak ada domain yang cocok.</p>
+      {% else %}
+      <div class="tw-p-12 tw-text-center">
+        <span class="tw-mx-auto tw-grid tw-place-items-center tw-w-12 tw-h-12 tw-rounded-full tw-bg-brand-50 tw-text-brand-600 tw-text-xl"><i class="bi bi-globe2"></i></span>
+        <h3 class="tw-mt-4 tw-text-base tw-font-semibold tw-text-slate-900">Belum ada domain</h3>
+        <p class="tw-text-sm tw-text-slate-500">Tambahkan domain pertama untuk mulai memantau.</p>
+        <a href="{{ url_for('add_domain') }}" class="btn btn-primary btn-sm">Tambah Domain</a>
+      </div>
+      {% endif %}
+    {% endcall %}
+  </div>
+
+  <!-- Pengecekan terbaru -->
+  <div class="col-12">
+    {% call card() %}
+      {{ card_header('Pengecekan Terbaru') }}
+      <ul class="tw-list-none tw-m-0 tw-p-0 tw-grid md:tw-grid-cols-2">
+        {% for check in recent_checks %}
+        <li class="tw-flex tw-items-start tw-gap-3 tw-border-b tw-border-slate-100 tw-px-5 tw-py-3">
+          <span class="tw-mt-1.5">{{ severity_dot(check.status) }}</span>
+          <div class="tw-min-w-0 tw-flex-1">
+            <div class="tw-truncate tw-text-sm tw-font-medium tw-text-slate-800">{{ check.domain.nama | host }}</div>
+            <div class="tw-text-xs tw-text-slate-500">{{ check.status }} · {{ check.http_status or '—' }}{% if check.response_time_ms is not none %} · {{ check.response_time_ms }} ms{% endif %}{% if check.rule_code %} · {{ check.rule_code }}{% endif %}</div>
+          </div>
+          <time class="tw-text-xs tw-tabular-nums tw-text-slate-400">{{ check.timestamp.strftime('%H:%M') }}</time>
+        </li>
+        {% else %}
+        <li class="tw-p-5 tw-text-sm tw-text-slate-500">Belum ada pengecekan.</li>
+        {% endfor %}
+      </ul>
+    {% endcall %}
+  </div>
+</div>
+
+<!-- Modal konfirmasi hapus -->
+<div class="modal fade" id="deleteModal" tabindex="-1" aria-labelledby="deleteModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-sm">
+    <div class="modal-content tw-rounded-2xl border-0 tw-shadow-2xl">
+      <div class="modal-body tw-p-6 tw-text-center">
+        <span class="tw-mx-auto tw-grid tw-place-items-center tw-w-12 tw-h-12 tw-rounded-full tw-bg-rose-50 tw-text-rose-600 tw-text-xl"><i class="bi bi-trash"></i></span>
+        <h2 class="tw-mt-4 tw-text-lg tw-font-semibold tw-text-slate-900" id="deleteModalLabel">Hapus domain?</h2>
+        <p class="tw-text-sm tw-text-slate-500 tw-break-all"><strong id="delete-name"></strong> beserta seluruh riwayat dan insidennya akan dihapus permanen.</p>
+        <div class="d-flex gap-2 tw-mt-5">
+          <button type="button" class="btn btn-light flex-fill" data-bs-dismiss="modal">Batal</button>
+          <button type="button" class="btn btn-danger flex-fill" id="delete-confirm">Hapus</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% for s in ['Normal', 'Warning', 'Critical'] %}<template id="tpl-badge-{{ s }}">{{ status_badge(s) }}</template>{% endfor %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // ----- Pencarian & filter (sisi klien) -----
+  const search = document.getElementById('domain-search');
+  const filter = document.getElementById('status-filter');
+  function applyFilter() {
+    const q = search.value.trim().toLowerCase(), st = filter.value;
+    let shown = 0;
+    document.querySelectorAll('#domain-table tbody tr').forEach(tr => {
+      const ok = tr.dataset.name.includes(q) && (!st || tr.dataset.status === st);
+      tr.classList.toggle('d-none', !ok);
+      if (ok) shown++;
+    });
+    document.getElementById('no-result')?.classList.toggle('tw-hidden', shown > 0);
+  }
+  search.addEventListener('input', applyFilter);
+  filter.addEventListener('change', applyFilter);
+
+  // ----- Hapus domain via modal konfirmasi -----
+  const deleteModal = new bootstrap.Modal('#deleteModal');
+  let deleteId = null;
+  document.querySelectorAll('.js-delete').forEach(btn => btn.addEventListener('click', () => {
+    deleteId = btn.dataset.id;
+    document.getElementById('delete-name').textContent = btn.dataset.name;
+    deleteModal.show();
+  }));
+  document.getElementById('delete-confirm').addEventListener('click', async e => {
+    e.target.disabled = true;
+    try {
+      const res = await fetch(`/delete-domain/${deleteId}`, { method: 'DELETE', headers: { 'X-CSRFToken': CSRF_TOKEN } });
+      if (!res.ok) throw new Error();
+    } catch {
+      alert('Gagal menghapus domain.');
+    }
+    location.reload();  // pesan sukses/gagal tampil sebagai toast dari flash
+  });
+
+  // ----- Pembaruan otomatis tiap 30 detik -----
+  const fmtRt = ms => ms == null ? '—' : ms.toLocaleString('id-ID') + ' ms';
+  async function refreshStatuses() {
+    try {
+      const res = await fetch('{{ url_for("get_domain_statuses") }}');
+      if (!res.ok) return;
+      const domains = await res.json();
+      const counts = { Normal: 0, Warning: 0, Critical: 0 };
+      domains.forEach(d => {
+        counts[d.status] = (counts[d.status] || 0) + 1;
+        const tr = document.querySelector(`#domain-table tr[data-id="${d.id}"]`);
+        if (!tr) return;
+        if (tr.dataset.status !== d.status) {
+          tr.dataset.status = d.status;
+          const tpl = document.getElementById(`tpl-badge-${d.status}`);
+          if (tpl) tr.querySelector('.js-status').innerHTML = tpl.innerHTML;
+        }
+        tr.querySelector('.js-http').textContent = d.http_status || '—';
+        tr.querySelector('.js-rt').textContent = fmtRt(d.response_time_ms);
+        tr.querySelector('.js-rule').textContent = d.rule_code || '—';
+        tr.querySelector('.js-checked').textContent = d.last_checked || '—';
+      });
+      document.getElementById('stat-total').textContent = domains.length;
+      for (const s in counts) document.getElementById(`stat-${s}`).textContent = counts[s];
+      document.getElementById('refresh-time').textContent = new Date().toLocaleTimeString('id-ID');
+      applyFilter();
+    } catch (err) {
+      console.error('Gagal memperbarui status:', err);
+    }
+  }
+  document.getElementById('refresh-time').textContent = new Date().toLocaleTimeString('id-ID');
+  setInterval(refreshStatuses, 30000);
+</script>
+{% endblock %}

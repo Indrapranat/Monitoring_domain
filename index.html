@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Monitoring Domain - Cara Menjalankan</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.2.3/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body class="bg-light">
+<div class="container py-5" style="max-width: 640px">
+    <h3>Aplikasi Monitoring Domain</h3>
+    <p class="text-muted">Aplikasi ini berbasis Python/Flask, jadi tidak dijalankan lewat Apache XAMPP.</p>
+
+    <div id="status" class="alert alert-secondary">Mengecek apakah aplikasi sudah berjalan...</div>
+
+    <ol>
+        <li>Buka folder <code>C:\xampp\htdocs\monitoring_domain</code> di File Explorer.</li>
+        <li>Klik dua kali <strong>run.bat</strong>. Biarkan jendela hitam yang muncul tetap terbuka.</li>
+        <li>Buka <a href="http://127.0.0.1:5000/">http://127.0.0.1:5000/</a>
+            (halaman ini juga akan pindah otomatis).</li>
+        <li>Klik tombol kuning <strong>Akses Cepat</strong> untuk masuk ke dashboard.</li>
+    </ol>
+</div>
+<script>
+    // Cek setiap 2 detik; begitu Flask aktif, pindah ke halaman login
+    function check() {
+        fetch('http://127.0.0.1:5000/', { mode: 'no-cors' })
+            .then(() => { location.href = 'http://127.0.0.1:5000/'; })
+            .catch(() => {
+                const s = document.getElementById('status');
+                s.className = 'alert alert-warning';
+                s.textContent = 'Aplikasi belum berjalan. Jalankan run.bat terlebih dahulu (langkah di bawah).';
+                setTimeout(check, 2000);
+            });
+    }
+    check();
+</script>
+</body>
+</html>

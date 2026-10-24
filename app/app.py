@@ -1,170 +1,379 @@
-from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify
+from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify, Response
 from flask_sqlalchemy import SQLAlchemy
-from flask_migrate import Migrate
+from flask_wtf.csrf import CSRFProtect
+from sqlalchemy import create_engine, text, func, case
+from sqlalchemy.engine import make_url
 import requests
 import logging
 from werkzeug.security import generate_password_hash, check_password_hash
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.interval import IntervalTrigger
+from apscheduler.triggers.cron import CronTrigger
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
+from collections import defaultdict, deque
+from html import escape
+import csv
+import io
+import json
 import os
+import threading
+import time
 from functools import wraps
 from dotenv import load_dotenv
 
-import time
+import rules as rule_engine
 
 # Muat konfigurasi dari file .env di root project
 load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '.env'))
-def check_domain_status(domain_url):
-    try:
-        response = requests.get(domain_url, timeout=5)
-        if response.status_code == 200:
-            return "Active", str(response.status_code)
-        else:
-            return "Inactive", str(response.status_code)
-    except Exception as e:
-        return "Inactive", "No Response"
-
-TELEGRAM_TOKEN = os.getenv('TELEGRAM_TOKEN', '')
-TELEGRAM_CHAT_ID = os.getenv('TELEGRAM_CHAT_ID', '')
-def send_telegram_notification(message):
-    url = f'https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage'
-    payload = {
-        'chat_id': TELEGRAM_CHAT_ID,
-        'text': message
-    }
-    try:
-        response = requests.post(url, json=payload)
-        if response.status_code != 200:
-            print("Failed to send Telegram notification:", response.text)
-    except Exception as e:
-        print("Telegram Error:", e)
 
 # Konfigurasi logging
 logging.basicConfig(level=logging.INFO)
 
-app = Flask(__name__,template_folder='templates')
-app.secret_key = os.getenv('SECRET_KEY', 'your_secret_key')  # Kunci rahasia untuk session
 
+def env_int(name, default):
+    try:
+        return int(os.getenv(name, default))
+    except ValueError:
+        return default
+
+
+# Mode pengembangan: menampilkan tombol "Akses Cepat" di halaman login.
+# WAJIB dimatikan (DEV_MODE=false) saat aplikasi dipakai sungguhan.
+DEV_MODE = os.getenv('DEV_MODE', 'false').lower() in ('1', 'true', 'yes')
+DEV_USERNAME = os.getenv('DEV_USERNAME', 'admin')
+DEV_PASSWORD = os.getenv('DEV_PASSWORD', 'admin123')
+
+TELEGRAM_TOKEN = os.getenv('TELEGRAM_TOKEN', '')
+TELEGRAM_CHAT_ID = os.getenv('TELEGRAM_CHAT_ID', '')
+
+# Parameter monitoring (bisa diubah lewat .env)
+CHECK_INTERVAL_SECONDS = env_int('CHECK_INTERVAL_SECONDS', 60)  # jeda antar pengecekan
+REQUEST_TIMEOUT_SECONDS = env_int('REQUEST_TIMEOUT_SECONDS', 10)  # batas tunggu satu request
+CONFIRM_CHECKS = env_int('CONFIRM_CHECKS', 3)    # gagal berturut-turut sebelum insiden dibuka & notifikasi dikirim
+REPORT_HOUR = env_int('REPORT_HOUR', 7)          # jam kirim laporan harian ke Telegram (-1 = nonaktif)
+RETENTION_DAYS = env_int('RETENTION_DAYS', 90)   # riwayat lebih lama dari ini dihapus (0 = simpan selamanya)
+MAX_WORKERS = env_int('MAX_WORKERS', 10)         # jumlah domain yang dicek paralel
+
+app = Flask(__name__, template_folder='templates')
+
+secret_key = os.getenv('SECRET_KEY')
+if not secret_key:
+    if not DEV_MODE:
+        raise RuntimeError("SECRET_KEY wajib diisi di .env")
+    secret_key = os.urandom(32).hex()
+    logging.warning("SECRET_KEY kosong: memakai kunci acak sementara (sesi hilang saat restart).")
+app.secret_key = secret_key
 
 # Konfigurasi database MySQL
 app.config['SQLALCHEMY_DATABASE_URI'] = os.getenv(
     'DATABASE_URL', 'mysql+pymysql://root:@localhost/monitoring_domain'
 )
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
-db = SQLAlchemy(app)
-migrate = Migrate(app, db)
+app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {'pool_pre_ping': True}
+app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(days=7)
+app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 
-# Model untuk pengguna
+db = SQLAlchemy(app)
+csrf = CSRFProtect(app)  # semua form POST & request DELETE wajib membawa token CSRF
+
+
+# ============================================================
+# Model
+# ============================================================
 class User(db.Model):
     __tablename__ = 'users'
     id = db.Column(db.Integer, primary_key=True)
-    username = db.Column(db.String(20), unique=True, nullable=False)  # Hanya username
+    username = db.Column(db.String(20), unique=True, nullable=False)
     password = db.Column(db.String(128), nullable=False)
 
-# Model untuk domain
+
 class Domain(db.Model):
-    __tablename__ = 'domains'  # Menentukan nama tabel di database
+    __tablename__ = 'domains'
     id = db.Column(db.Integer, primary_key=True)
-    nomor = db.Column(db.Integer)  # Menambahkan kolom nomor
-    nama = db.Column(db.String(50), nullable=False)  # Sesuaikan panjang dengan tabel
-    status = db.Column(db.String(20), nullable=False)
+    nomor = db.Column(db.Integer)
+    nama = db.Column(db.String(255), nullable=False)  # URL lengkap, mis. https://www.undipa.ac.id
+    status = db.Column(db.String(20), nullable=False, default='Normal')  # Normal / Warning / Critical
+    fail_streak = db.Column(db.Integer, nullable=False, default=0)  # pengecekan non-Normal berturut-turut
+    bad_since = db.Column(db.DateTime)  # waktu pengecekan non-Normal pertama dalam streak
 
-# Model untuk notifikasi
-class Notification(db.Model):
-    __tablename__ = 'notifications'
-    id = db.Column(db.Integer, primary_key=True)
-    message = db.Column(db.String(255), nullable=False)
-    created_at = db.Column(db.DateTime, default=db.func.current_timestamp(), nullable=False)
 
-# Model untuk riwayat status domain
 class DomainHistory(db.Model):
-    __tablename__ = 'domain_history'  # Menentukan nama tabel di database
+    __tablename__ = 'domain_history'
     id = db.Column(db.Integer, primary_key=True)
-    domain_id = db.Column(db.Integer, db.ForeignKey('domains.id'), nullable=False)  # Foreign key untuk domain
-    status = db.Column(db.String(20), nullable=False)
-    http_status = db.Column(db.String(50), nullable=False)  # Kolom baru untuk status HTTP
+    domain_id = db.Column(db.Integer, db.ForeignKey('domains.id'), nullable=False)
+    status = db.Column(db.String(20), nullable=False)  # hasil klasifikasi: Normal / Warning / Critical
+    http_status = db.Column(db.String(50), nullable=False)  # kode HTTP atau label error
+    response_time_ms = db.Column(db.Integer)
+    error_type = db.Column(db.String(20))
+    rule_code = db.Column(db.String(10))  # aturan yang menghasilkan klasifikasi
     timestamp = db.Column(db.DateTime, default=db.func.current_timestamp(), nullable=False)
 
-    domain = db.relationship('Domain', backref=db.backref('history', lazy=True))  # Relasi dengan Domain
+    domain = db.relationship('Domain', backref=db.backref('history', lazy=True))
 
 
-# Fungsi untuk mengecek status domain
+class Rule(db.Model):
+    """Basis pengetahuan Rule-Based System; dapat diubah admin lewat halaman Aturan."""
+    __tablename__ = 'rules'
+    id = db.Column(db.Integer, primary_key=True)
+    code = db.Column(db.String(10), unique=True, nullable=False)
+    name = db.Column(db.String(100), nullable=False)
+    description = db.Column(db.String(255))
+    severity = db.Column(db.String(10), nullable=False)
+    priority = db.Column(db.Integer, nullable=False, default=100)
+    conditions = db.Column(db.Text, nullable=False)  # JSON: [{"metric", "op", "value"}, ...]
+    enabled = db.Column(db.Boolean, nullable=False, default=True)
+
+    @property
+    def condition_list(self):
+        return json.loads(self.conditions or '[]')
+
+    def as_dict(self):
+        return {'code': self.code, 'name': self.name, 'severity': self.severity, 'priority': self.priority,
+                'conditions': self.condition_list, 'enabled': self.enabled}
+
+
+class Incident(db.Model):
+    """Gangguan yang terkonfirmasi (CONFIRM_CHECKS kali non-Normal berturut-turut)."""
+    __tablename__ = 'incidents'
+    id = db.Column(db.Integer, primary_key=True)
+    domain_id = db.Column(db.Integer, db.ForeignKey('domains.id'), nullable=False, index=True)
+    severity = db.Column(db.String(10), nullable=False)
+    rule_code = db.Column(db.String(10))
+    cause = db.Column(db.String(255))
+    started_at = db.Column(db.DateTime, nullable=False)  # pengecekan gagal pertama
+    notified_at = db.Column(db.DateTime)                 # notifikasi Telegram terkirim
+    resolved_at = db.Column(db.DateTime)                 # kembali Normal
+    recovery_notified_at = db.Column(db.DateTime)
+
+    domain = db.relationship('Domain', backref=db.backref('incidents', lazy=True))
+
+    @property
+    def duration(self):
+        return (self.resolved_at or datetime.now()) - self.started_at
+
+    @property
+    def notify_latency(self):
+        return (self.notified_at - self.started_at) if self.notified_at else None
+
+
+# ============================================================
+# Pengecekan domain
+# ============================================================
+def normalize_url(url):
+    url = url.strip()
+    if not url.startswith(('http://', 'https://')):
+        url = 'http://' + url
+    return url
+
+
+def probe(url):
+    """Kirim satu request HTTP dan kumpulkan fakta untuk rule engine."""
+    facts = {'status_code': None, 'response_time_ms': None, 'error_type': 'none'}
+    start = time.perf_counter()
+    try:
+        response = requests.get(url, timeout=REQUEST_TIMEOUT_SECONDS, allow_redirects=True,
+                                headers={'User-Agent': 'MonitoringDomain/1.0'})
+        facts['status_code'] = response.status_code
+        facts['response_time_ms'] = int((time.perf_counter() - start) * 1000)
+    except requests.exceptions.SSLError:
+        facts['error_type'] = 'ssl'
+    except requests.exceptions.Timeout:
+        facts['error_type'] = 'timeout'
+    except requests.exceptions.TooManyRedirects:
+        facts['error_type'] = 'redirect'
+    except requests.exceptions.ConnectionError as e:
+        message = str(e)
+        facts['error_type'] = 'dns' if ('NameResolution' in message or 'getaddrinfo' in message) else 'connection'
+    except requests.exceptions.RequestException:
+        facts['error_type'] = 'other'
+    return facts
+
+
+def load_rules():
+    return [r.as_dict() for r in Rule.query.order_by(Rule.priority).all()]
+
+
+def http_label(facts):
+    if facts['status_code'] is not None:
+        return str(facts['status_code'])
+    return rule_engine.ERROR_TYPES.get(facts['error_type'], 'Error')
+
+
+def record_check(domain, facts, rules, now=None):
+    """Klasifikasikan fakta, simpan riwayat, dan kelola insiden + notifikasi."""
+    now = now or datetime.now()
+    result = rule_engine.evaluate(facts, rules)
+    severity = result['severity']
+    rule = result['rule']
+
+    db.session.add(DomainHistory(
+        domain_id=domain.id, status=severity, http_status=http_label(facts),
+        response_time_ms=facts['response_time_ms'], error_type=facts['error_type'],
+        rule_code=rule['code'] if rule else None, timestamp=now,
+    ))
+    domain.status = severity
+
+    incident = Incident.query.filter_by(domain_id=domain.id, resolved_at=None).first()
+    cause = f"{rule['code']} {rule['name']}" if rule else "Tidak ada aturan yang cocok"
+
+    if severity == 'Normal':
+        domain.fail_streak = 0
+        domain.bad_since = None
+        if incident:
+            incident.resolved_at = now
+            if incident.notified_at and send_telegram_notification(format_recovery(domain, incident, facts)):
+                incident.recovery_notified_at = datetime.now()
+        return severity
+
+    if domain.fail_streak == 0:
+        domain.bad_since = now
+    domain.fail_streak += 1
+
+    if incident:
+        # Eskalasi: Warning -> Critical
+        if rule_engine.SEVERITY_RANK[severity] > rule_engine.SEVERITY_RANK[incident.severity]:
+            incident.severity, incident.rule_code, incident.cause = severity, rule and rule['code'], cause
+            send_telegram_notification(format_incident(domain, incident, facts, escalated=True))
+    elif domain.fail_streak >= CONFIRM_CHECKS:
+        incident = Incident(domain_id=domain.id, severity=severity, rule_code=rule and rule['code'],
+                            cause=cause, started_at=domain.bad_since or now)
+        db.session.add(incident)
+        if send_telegram_notification(format_incident(domain, incident, facts)):
+            incident.notified_at = datetime.now()
+    return severity
+
+
+check_lock = threading.Lock()
+
+
 def check_all_domains():
-    logging.info("Scheduler triggered: Checking all domains...")
+    if not check_lock.acquire(blocking=False):
+        logging.info("Pengecekan sebelumnya masih berjalan, dilewati.")
+        return
     start_time = time.time()
-    
-    with app.app_context():
-        domains = Domain.query.all()
-        logging.info(f"Found {len(domains)} domains to check.")
+    urls = []
+    try:
+        with app.app_context():
+            domains = Domain.query.all()
+            if not domains:
+                return
+            urls = [d.nama for d in domains]
+            # Request HTTP paralel; penulisan database tetap di thread ini
+            with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, len(urls))) as pool:
+                results = list(pool.map(probe, urls))
+            rules = load_rules()
+            for domain, facts in zip(domains, results):
+                record_check(domain, facts, rules)
+            db.session.commit()
+    except Exception:
+        logging.exception("Gagal menjalankan pengecekan domain")
+    finally:
+        check_lock.release()
+    logging.info(f"Pengecekan {len(urls)} domain selesai dalam {time.time() - start_time:.2f} detik")
 
-        for domain in domains:
-            logging.info(f"Checking status for domain: {domain.nama}")
 
-            new_status, http_status = check_domain_status(domain.nama)
-            if not new_status or not http_status:
-                logging.error(f"Invalid status for domain {domain.nama}: {new_status}, {http_status}")
-                continue
+# ============================================================
+# Notifikasi Telegram
+# ============================================================
+SEVERITY_ICON = {'Normal': '🟢', 'Warning': '🟠', 'Critical': '🔴'}
 
-            # Kirim notifikasi jika domain berubah jadi "Inactive"
-            if domain.status != new_status and new_status == "Inactive":
-                message = f"⚠️ DOMAIN MATI: {domain.nama} (HTTP Status: {http_status})"
-                send_telegram_notification(message)
 
-            # Simpan riwayat status
-            domain_history = DomainHistory(
-                domain_id=domain.id,
-                status=new_status,
-                http_status=http_status
-            )
-            db.session.add(domain_history)
+def send_telegram_notification(message):
+    """Kirim pesan (format HTML). Return True jika berhasil."""
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
+        logging.warning("Telegram belum dikonfigurasi; notifikasi dilewati.")
+        return False
+    try:
+        response = requests.post(f'https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage',
+                                 json={'chat_id': TELEGRAM_CHAT_ID, 'text': message, 'parse_mode': 'HTML',
+                                       'disable_web_page_preview': True},
+                                 timeout=10)
+        if response.status_code != 200:
+            logging.error(f"Gagal mengirim notifikasi Telegram: {response.text}")
+            return False
+        return True
+    except requests.exceptions.RequestException as e:
+        logging.error(f"Telegram error: {e}")
+        return False
 
-            # Perbarui status domain saat ini
-            domain.status = new_status
 
-        db.session.commit()
+def format_duration(delta):
+    seconds = int(delta.total_seconds())
+    hours, rem = divmod(seconds, 3600)
+    minutes, secs = divmod(rem, 60)
+    if hours:
+        return f"{hours} jam {minutes} menit"
+    if minutes:
+        return f"{minutes} menit {secs} detik"
+    return f"{secs} detik"
 
-        # Hapus notifikasi lama dan tambahkan notifikasi baru (untuk log dashboard)
-        Notification.query.delete()
-        db.session.commit()
 
-        new_notification = Notification(message="Domain statuses updated.")
-        db.session.add(new_notification)
-        db.session.commit()
-        logging.info("Finished checking domains.")
+def format_measure(facts):
+    rt = f"{facts['response_time_ms']} ms" if facts['response_time_ms'] is not None else "tanpa respons"
+    return f"{escape(http_label(facts))} · {rt}"
 
-    end_time = time.time()
-    logging.info(f"check_all_domains executed in {end_time - start_time:.2f} seconds")
+
+def format_incident(domain, incident, facts, escalated=False):
+    head = "⬆️ <b>ESKALASI</b> → " if escalated else ""
+    return (f"{head}{SEVERITY_ICON[incident.severity]} <b>{incident.severity.upper()}</b> · {escape(domain.nama)}\n"
+            f"Penyebab: {escape(incident.cause)}\n"
+            f"Hasil cek: {format_measure(facts)}\n"
+            f"Sejak {incident.started_at:%d/%m %H:%M:%S} ({domain.fail_streak}× cek berturut-turut)")
+
+
+def format_recovery(domain, incident, facts):
+    return (f"✅ <b>PULIH</b> · {escape(domain.nama)}\n"
+            f"Durasi gangguan: {format_duration(incident.resolved_at - incident.started_at)}\n"
+            f"Hasil cek: {format_measure(facts)}")
+
 
 def send_domain_status_report():
+    """Ringkasan harian semua domain ke Telegram."""
     with app.app_context():
-        domains = Domain.query.all()
+        domains = Domain.query.order_by(Domain.nomor).all()
         if not domains:
-            send_telegram_notification("⚠️ Tidak ada domain yang terdaftar.")
-            return
+            return send_telegram_notification("ℹ️ Belum ada domain yang dipantau.")
+        latest, uptime, avg_rt = domain_overview()
+        lines = [f"📊 <b>Laporan Status Domain</b> · {datetime.now():%d/%m/%Y %H:%M}", ""]
+        for d in domains:
+            up = f"{uptime[d.id]}%" if d.id in uptime else "—"
+            lines.append(f"{SEVERITY_ICON.get(d.status, '⚪')} {escape(display_host(d.nama))} · uptime 24j {up}")
+        open_count = Incident.query.filter_by(resolved_at=None).count()
+        lines += ["", f"Insiden terbuka: <b>{open_count}</b>"]
+        return send_telegram_notification("\n".join(lines))
 
-        report_lines = ["📊 *Laporan Status Domain Terbaru:*"]
-        for domain in domains:
-            report_lines.append(f"- `{domain.nama}` → *{domain.status}*")
-        
-        report = "\n".join(report_lines)
-        send_telegram_notification(report)
 
-# Inisialisasi scheduler (hanya satu instance)
+def purge_old_history():
+    if RETENTION_DAYS <= 0:
+        return
+    with app.app_context():
+        cutoff = datetime.now() - timedelta(days=RETENTION_DAYS)
+        deleted = DomainHistory.query.filter(DomainHistory.timestamp < cutoff).delete()
+        db.session.commit()
+        logging.info(f"Retensi: {deleted} riwayat lebih lama dari {RETENTION_DAYS} hari dihapus.")
+
+
+# ============================================================
+# Scheduler
+# ============================================================
 scheduler = BackgroundScheduler()
+scheduler.add_job(check_all_domains, IntervalTrigger(seconds=CHECK_INTERVAL_SECONDS), id='check_domains',
+                  replace_existing=True, max_instances=1, coalesce=True)
+if REPORT_HOUR >= 0:
+    scheduler.add_job(send_domain_status_report, CronTrigger(hour=REPORT_HOUR), id='daily_report', replace_existing=True)
+scheduler.add_job(purge_old_history, CronTrigger(hour=2, minute=30), id='purge_history', replace_existing=True)
 
-# Cek status domain setiap 1 menit
-scheduler.add_job(func=check_all_domains, trigger=IntervalTrigger(minutes=1), id='check_domains', replace_existing=True)
-
-# Kirim laporan status domain setiap 5 menit
-scheduler.add_job(func=send_domain_status_report, trigger=IntervalTrigger(minutes=5), id='report_status', replace_existing=True)
 
 def start_scheduler():
     if not scheduler.running:
         scheduler.start()
         logging.info("Scheduler started.")
 
-# Decorator untuk membatasi route hanya untuk pengguna yang sudah login
+
+# ============================================================
+# Helper tampilan & autentikasi
+# ============================================================
 def login_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
@@ -174,257 +383,614 @@ def login_required(view):
         return view(*args, **kwargs)
     return wrapped
 
-@app.route('/', methods=['GET', 'POST'])
+
+def display_host(url):
+    return url.replace('https://', '').replace('http://', '').rstrip('/')
+
+
+app.jinja_env.filters['host'] = display_host
+app.jinja_env.filters['duration'] = lambda d: format_duration(d) if d is not None else '—'
+
+
+@app.context_processor
+def inject_globals():
+    data = {'dev_mode': DEV_MODE, 'dev_username': DEV_USERNAME, 'check_interval': CHECK_INTERVAL_SECONDS,
+            'confirm_checks': CONFIRM_CHECKS, 'error_types': rule_engine.ERROR_TYPES}
+    if 'username' in session:
+        data['open_incident_count'] = Incident.query.filter_by(resolved_at=None).count()
+    return data
+
+
+def domain_overview(hours=24):
+    """Pengecekan terakhir, uptime, dan rata-rata waktu respons per domain."""
+    latest_ids = db.session.query(func.max(DomainHistory.id)).group_by(DomainHistory.domain_id)
+    latest = {h.domain_id: h for h in DomainHistory.query.filter(DomainHistory.id.in_(latest_ids))}
+
+    since = datetime.now() - timedelta(hours=hours)
+    rows = (db.session.query(DomainHistory.domain_id,
+                             func.count(DomainHistory.id),
+                             func.sum(case((DomainHistory.status != 'Critical', 1), else_=0)),
+                             func.avg(DomainHistory.response_time_ms))
+            .filter(DomainHistory.timestamp >= since)
+            .group_by(DomainHistory.domain_id).all())
+    uptime = {d: round(100 * float(up or 0) / total, 1) for d, total, up, _ in rows}
+    avg_rt = {d: int(rt) for d, _, _, rt in rows if rt is not None}
+    return latest, uptime, avg_rt
+
+
+def slow_threshold_ms():
+    """Ambang 'lambat' dari aturan Warning yang memakai response_time_ms > X (untuk garis di grafik)."""
+    for rule in Rule.query.filter_by(enabled=True, severity='Warning').order_by(Rule.priority):
+        for c in rule.condition_list:
+            if c['metric'] == 'response_time_ms' and c['op'] in ('gt', 'gte'):
+                try:
+                    return int(float(c['value']))
+                except ValueError:
+                    pass
+    return None
+
+
+# ============================================================
+# Landing & autentikasi
+# ============================================================
+# Pembatas percobaan login (sederhana, di memori): maks LOGIN_MAX_FAILS gagal per IP dalam LOGIN_WINDOW
+LOGIN_MAX_FAILS = 5
+LOGIN_WINDOW = timedelta(minutes=5)
+login_failures = defaultdict(deque)
+
+
+def login_blocked_for(ip):
+    attempts = login_failures[ip]
+    while attempts and datetime.now() - attempts[0] > LOGIN_WINDOW:
+        attempts.popleft()
+    if len(attempts) >= LOGIN_MAX_FAILS:
+        return LOGIN_WINDOW - (datetime.now() - attempts[0])
+    return None
+
+
+@app.route('/')
+def landing():
+    return render_template('landing.html', logged_in='username' in session)
+
+
+@app.route('/login', methods=['GET', 'POST'])
 def login():
+    if 'username' in session:
+        return redirect(url_for('dashboard'))
+
     if request.method == 'POST':
-        username = request.form.get('username')  # Ambil username
-        password = request.form.get('password')
+        ip = request.remote_addr
+        wait = login_blocked_for(ip)
+        if wait:
+            flash(f"Terlalu banyak percobaan gagal. Coba lagi dalam {format_duration(wait)}.", "error")
+            return render_template('login.html'), 429
 
-        # Mencari user berdasarkan username
+        username = request.form.get('username', '')
+        password = request.form.get('password', '')
         user = User.query.filter_by(username=username).first()
-        if user and check_password_hash(user.password, password):  # Memeriksa password
-            session['user_id'] = user.id  # Simpan user id di session
-            session['username'] = user.username  # Simpan username di session
-
+        if user and check_password_hash(user.password, password):
+            login_failures.pop(ip, None)
+            session.clear()
+            session['user_id'] = user.id
+            session['username'] = user.username
+            session.permanent = bool(request.form.get('remember'))  # "Ingat saya" = sesi 7 hari
             flash("Login berhasil!", "success")
-            return redirect(url_for('dashboard'))  # Halaman dashboard setelah login
-        else:
-            flash("Login gagal, periksa username atau password!", "error")
+            return redirect(url_for('dashboard'))
+
+        login_failures[ip].append(datetime.now())
+        logging.warning(f"Login gagal untuk '{username}' dari {ip} ({len(login_failures[ip])}x)")
+        flash("Login gagal, periksa username atau password!", "error")
 
     return render_template('login.html')
-@app.route('/test-telegram')
+
+
+def get_or_create_dev_user():
+    user = User.query.filter_by(username=DEV_USERNAME).first()
+    if not user:
+        user = User(username=DEV_USERNAME,
+                    password=generate_password_hash(DEV_PASSWORD, method='pbkdf2:sha256'))
+        db.session.add(user)
+        db.session.commit()
+        logging.info(f"Dev user '{DEV_USERNAME}' dibuat.")
+    return user
+
+
+# Login instan tanpa password, hanya aktif saat DEV_MODE dan hanya dari komputer lokal
+@app.route('/dev-login', methods=['POST'])
+def dev_login():
+    if not DEV_MODE or request.remote_addr not in ('127.0.0.1', '::1'):
+        return "Not Found", 404
+
+    user = get_or_create_dev_user()
+    session.clear()
+    session['user_id'] = user.id
+    session['username'] = user.username
+    flash("Masuk lewat Akses Cepat (mode pengembangan).", "success")
+    return redirect(url_for('dashboard'))
+
+
+@app.route('/logout')
+def logout():
+    session.clear()
+    flash('Logout berhasil', 'success')
+    return redirect(url_for('landing', login=1))
+
+
+@app.route('/users/new', methods=['GET', 'POST'])
+@login_required
+def add_user():
+    if request.method == 'POST':
+        username = request.form.get('username', '').strip()
+        password = request.form.get('password', '')
+        if not username or len(username) > 20:
+            flash("Username wajib diisi (maks. 20 karakter).", "error")
+        elif len(password) < 8:
+            flash("Password minimal 8 karakter.", "error")
+        elif password != request.form.get('confirm_password'):
+            flash("Konfirmasi password tidak sama.", "error")
+        elif User.query.filter_by(username=username).first():
+            flash("Username sudah dipakai.", "error")
+        else:
+            db.session.add(User(username=username, password=generate_password_hash(password, method='pbkdf2:sha256')))
+            db.session.commit()
+            flash(f"Admin '{username}' berhasil ditambahkan.", "success")
+            return redirect(url_for('add_user'))
+    users = User.query.order_by(User.username).all()
+    return render_template('add_user.html', users=users)
+
+
+@app.route('/test-telegram', methods=['POST'])
 @login_required
 def test_telegram():
-    send_telegram_notification("🔔 Uji coba notifikasi dari Flask.")
-    return "Notifikasi Telegram berhasil dikirim (cek chat)."
-@app.route('/test-status-report')
+    if send_telegram_notification("🔔 Uji coba notifikasi dari aplikasi Monitoring Domain."):
+        flash("Notifikasi uji coba terkirim. Cek chat Telegram.", "success")
+    else:
+        flash("Gagal mengirim notifikasi. Periksa TELEGRAM_TOKEN dan TELEGRAM_CHAT_ID di .env.", "error")
+    return redirect(request.referrer or url_for('dashboard'))
+
+
+@app.route('/test-status-report', methods=['POST'])
 @login_required
 def test_status_report():
-    send_domain_status_report()
-    return "Laporan status domain dikirim ke Telegram."
+    if send_domain_status_report():
+        flash("Laporan status dikirim ke Telegram.", "success")
+    else:
+        flash("Gagal mengirim laporan ke Telegram.", "error")
+    return redirect(request.referrer or url_for('dashboard'))
 
-# Halaman dashboard (setelah login)
+
+# ============================================================
+# Dashboard & domain
+# ============================================================
 @app.route('/dashboard')
+@login_required
 def dashboard():
-    if 'username' not in session:
-        return redirect(url_for('login'))
-    
+    domains = Domain.query.order_by(Domain.nomor).all()
+    latest, uptime, avg_rt = domain_overview()
+    counts = {s: sum(1 for d in domains if d.status == s) for s in rule_engine.SEVERITIES}
+    return render_template('dashboard.html',
+                           domains=domains, latest=latest, uptime=uptime, avg_rt=avg_rt, counts=counts,
+                           open_incidents=Incident.query.filter_by(resolved_at=None)
+                                                        .order_by(Incident.started_at.desc()).all(),
+                           recent_checks=DomainHistory.query.order_by(DomainHistory.id.desc()).limit(8).all())
+
+
+@app.route('/check-now', methods=['POST'])
+@login_required
+def check_now():
+    threading.Thread(target=check_all_domains, daemon=True).start()
+    flash("Pengecekan semua domain dimulai. Hasil muncul dalam beberapa detik.", "success")
+    return redirect(url_for('dashboard'))
+
+
+@app.route('/api/domain-status')
+@login_required
+def get_domain_statuses():
     domains = Domain.query.all()
-    notifications = Notification.query.order_by(Notification.created_at.desc()).all()
-
-    # Query statistik
-    active_domains = Domain.query.filter_by(status="Active").count()
-    inactive_domains = Domain.query.filter(Domain.status != "Active").count()
-
-    # Kirim data statistik ke template
-    return render_template('dashboard.html', 
-                           domains=domains, 
-                           notifications=notifications, 
-                           active_domains=active_domains, 
-                           inactive_domains=inactive_domains)
+    latest, uptime, avg_rt = domain_overview()
+    return jsonify([
+        {
+            'id': d.id, 'nomor': d.nomor, 'nama': d.nama, 'status': d.status,
+            'http_status': latest[d.id].http_status if d.id in latest else None,
+            'response_time_ms': latest[d.id].response_time_ms if d.id in latest else None,
+            'rule_code': latest[d.id].rule_code if d.id in latest else None,
+            'last_checked': latest[d.id].timestamp.strftime('%H:%M:%S') if d.id in latest else None,
+            'uptime': uptime.get(d.id),
+        }
+        for d in domains
+    ])
 
 
 @app.route('/domain-history/<int:id>')
+@login_required
 def domain_history(id):
-    if 'username' not in session:
-        return redirect(url_for('login'))
-
-    domain = Domain.query.get(id)
+    domain = db.session.get(Domain, id)
     if not domain:
-        flash("Domain not found!", "error")
+        flash("Domain tidak ditemukan.", "error")
         return redirect(url_for('dashboard'))
 
-    # Ambil riwayat status domain dan batasi jumlahnya (misalnya 10 terakhir)
-    history = DomainHistory.query.filter_by(domain_id=id).order_by(DomainHistory.timestamp.desc()).limit(10).all()
+    history = (DomainHistory.query.filter_by(domain_id=id)
+               .order_by(DomainHistory.timestamp.desc()).limit(120).all())
+    chart_points = [
+        {'t': h.timestamp.strftime('%d/%m %H:%M'), 'rt': h.response_time_ms, 'status': h.status,
+         'http': h.http_status, 'rule': h.rule_code}
+        for h in reversed(history)
+    ]
+    incidents = (Incident.query.filter_by(domain_id=id).order_by(Incident.started_at.desc()).limit(10).all())
+    return render_template('domain_history.html', domain=domain, history=history[:50], all_history=history,
+                           chart_points=chart_points, slow_threshold=slow_threshold_ms(), incidents=incidents)
 
-    # Debugging: Cek apakah history berisi data
-    if not history:
-        logging.info(f"No history found for domain ID {id}")
 
-    return render_template('domain_history.html', domain=domain, history=history)
-
-# Halaman untuk menambah domain
 @app.route('/add_domain', methods=['GET', 'POST'])
+@login_required
 def add_domain():
-    if 'username' not in session:
-        return redirect(url_for('login'))
-    
     if request.method == 'POST':
-        nomor = request.form.get('nomor')
-        domain_name = request.form.get('nama') or request.form.get('domain')  # Mendukung 'nama' atau 'domain'
+        nomor = request.form.get('nomor') or None
+        domain_name = (request.form.get('nama') or '').strip()
 
-        # Validasi: cek apakah nomor disediakan jika dibutuhkan
-        if nomor is None or domain_name is None:
-            return "Nomor dan nama domain tidak boleh kosong", 400
-        
-        # Tambahkan protokol jika tidak ada
-        if not domain_name.startswith('http://') and not domain_name.startswith('https://'):
-            domain_name = 'http://' + domain_name
-
-        # Cek apakah domain sudah ada di database
-        if Domain.query.filter_by(nama=domain_name).first():
-            flash("Domain already exists.", "error")
+        if not domain_name:
+            flash("Nama domain tidak boleh kosong.", "error")
             return redirect(url_for('add_domain'))
-        
-       
-       # Periksa status domain dan pastikan status tidak kosong
-        status, http_status = check_domain_status(domain_name)  # Unpack the tuple
-        if not status:
-            status = "Inactive"  # Jika status kosong, tetapkan sebagai 'Inactive'
-        
-        # Buat objek Domain baru dengan nomor (jika disediakan), nama domain, dan status
-        new_domain = Domain(nomor=nomor, nama=domain_name, status=status)
+
+        domain_name = normalize_url(domain_name)
+        if len(domain_name) > 255:
+            flash("URL terlalu panjang (maks. 255 karakter).", "error")
+            return redirect(url_for('add_domain'))
+        if Domain.query.filter_by(nama=domain_name).first():
+            flash("Domain sudah terdaftar.", "error")
+            return redirect(url_for('add_domain'))
+
+        if nomor is None:
+            nomor = (db.session.query(func.max(Domain.nomor)).scalar() or 0) + 1
+
+        new_domain = Domain(nomor=nomor, nama=domain_name, status='Normal', fail_streak=0)
         db.session.add(new_domain)
+        db.session.flush()  # dapatkan id sebelum mencatat riwayat
+        severity = record_check(new_domain, probe(domain_name), load_rules())
         db.session.commit()
 
-        return redirect(url_for('dashboard'))  # Sesuaikan url_for dengan rute halaman sukses
+        flash(f"Domain {display_host(domain_name)} ditambahkan dengan status {severity}.", "success")
+        return redirect(url_for('dashboard'))
 
-    return render_template('add_domain.html')
+    next_nomor = (db.session.query(func.max(Domain.nomor)).scalar() or 0) + 1
+    return render_template('add_domain.html', next_nomor=next_nomor)
 
-# Halaman untuk mengedit domain
+
 @app.route('/edit-domain/<int:id>', methods=['GET', 'POST'])
+@login_required
 def edit_domain(id):
-    if 'username' not in session:
-        return redirect(url_for('login'))
+    domain = db.session.get(Domain, id)
+    if not domain:
+        flash("Domain tidak ditemukan.", "error")
+        return redirect(url_for('dashboard'))
 
-    domain = Domain.query.get(id)
     if request.method == 'POST':
-        domain.nama = request.form['domain']
-        
-        # Get the status and HTTP status
-        status, http_status = check_domain_status(domain.nama)
-        
-        # Update the domain status
-        domain.status = status
-        
+        new_url = normalize_url(request.form.get('domain', ''))
+        duplicate = Domain.query.filter(Domain.nama == new_url, Domain.id != id).first()
+        if len(new_url) <= len('http://') or duplicate:
+            flash("URL tidak valid atau sudah dipakai domain lain.", "error")
+            return redirect(url_for('edit_domain', id=id))
+
+        domain.nama = new_url
+        record_check(domain, probe(new_url), load_rules())
         db.session.commit()
-        flash("Domain updated successfully!", "success")
+        flash("Domain berhasil diperbarui dan dicek ulang.", "success")
         return redirect(url_for('dashboard'))
 
     return render_template('edit_domain.html', domain=domain)
 
-# Fitur untuk menghapus domain
-@app.route('/delete-domain/<int:id>', methods=['DELETE'])
-def delete_domain(id):
-    if 'username' not in session:
-        return redirect(url_for('login'))
 
+@app.route('/delete-domain/<int:id>', methods=['DELETE'])
+@login_required
+def delete_domain(id):
     domain = db.session.get(Domain, id)
     if not domain:
-        flash("Domain not found!", "error")
-        return redirect(url_for('dashboard'))
+        flash("Domain tidak ditemukan.", "error")
+        return '', 404
 
     try:
-        # Optionally delete related history entries
         DomainHistory.query.filter_by(domain_id=id).delete()
-
-        # Delete the domain
+        Incident.query.filter_by(domain_id=id).delete()
         db.session.delete(domain)
         db.session.commit()
-        flash("Domain successfully deleted.", "success")
-        return '', 200  # Return a success response
+        flash("Domain berhasil dihapus.", "success")
+        return '', 200
     except Exception as e:
+        db.session.rollback()
         logging.error(f"Error deleting domain {id}: {e}")
-        flash("Failed to delete domain.", "error")
-        return '', 500  # Return an error response
-    
+        flash("Gagal menghapus domain.", "error")
+        return '', 500
 
-@app.route('/api/notifications')
-def get_notifications():
-    try:
-        notifications = Notification.query.order_by(Notification.created_at.desc()).all()
-        notifications_list = [
-            {
-                'message': notification.message,
-                'created_at': notification.created_at.strftime('%Y-%m-%d %H:%M:%S')
-            } for notification in notifications
-        ]
-        return jsonify(notifications_list)
-    except Exception as e:
-        logging.error(f"Error fetching notifications: {e}")
-        return jsonify({'error': 'Failed to fetch notifications'}), 500
 
-# Logout
-@app.route('/logout')
-def logout():
-    session.pop('username', None)
-    flash('Logout berhasil', 'success') 
-    return redirect(url_for('login'))
-
-# Route untuk menguji koneksi database
-@app.route('/test-db')
-def test_db():
-    try:
-        domains = Domain.query.all()
-        return f"Database connected successfully! Found {len(domains)} domains."
-    except Exception as e:
-        return f"Error connecting to the database: {str(e)}"
-    
-    # Rute sementara untuk menambahkan pengguna baru dengan password yang di-hash
-@app.route('/add-user', methods=['GET', 'POST'])
+# ============================================================
+# Insiden
+# ============================================================
+@app.route('/incidents')
 @login_required
-def add_user():
-    if request.method == 'POST':
-        username = request.form['username']
-        password = request.form['password']
-
-        # Hash password menggunakan generate_password_hash dengan metode yang ditentukan
-        hashed_password = generate_password_hash(password, method='pbkdf2:sha256')
-        print(f"Generated Hash: {hashed_password}")  # Debug print
-
-        # Buat pengguna baru
-        new_user = User(username=username, password=hashed_password)
-        db.session.add(new_user)
-        db.session.commit()
-        
-        flash("Pengguna berhasil ditambahkan!", "success")
-        return redirect(url_for('login'))
-
-    return render_template('add_user.html')
+def incidents():
+    state = request.args.get('state', 'all')
+    query = Incident.query
+    if state == 'open':
+        query = query.filter(Incident.resolved_at.is_(None))
+    elif state == 'resolved':
+        query = query.filter(Incident.resolved_at.isnot(None))
+    items = query.order_by(Incident.started_at.desc()).limit(200).all()
+    return render_template('incidents.html', incidents=items, state=state)
 
 
-@app.route('/register', methods=['GET', 'POST'])
-def register():
-    if request.method == 'POST':
-        username = request.form.get('username')  # Ambil username dari form
-        password = request.form.get('password')
-        confirm_password = request.form.get('confirm_password')
+# ============================================================
+# Aturan (basis pengetahuan Rule-Based System)
+# ============================================================
+def rule_from_form(rule):
+    """Isi objek Rule dari form. Return pesan error atau None."""
+    code = request.form.get('code', '').strip().upper()
+    name = request.form.get('name', '').strip()
+    severity = request.form.get('severity')
+    if not code or not name:
+        return "Kode dan nama aturan wajib diisi."
+    if severity not in rule_engine.SEVERITIES:
+        return "Tingkat keparahan tidak valid."
+    if Rule.query.filter(Rule.code == code, Rule.id != rule.id).first():
+        return f"Kode {code} sudah dipakai."
 
-        if password != confirm_password:
-            flash("Passwords do not match!", "error")
-            return render_template('register.html')
+    conditions = []
+    for metric, op, value in zip(request.form.getlist('metric'), request.form.getlist('op'),
+                                 request.form.getlist('value')):
+        if not metric:
+            continue
+        if metric not in rule_engine.METRICS or op not in rule_engine.OPERATORS or not value.strip():
+            return "Setiap kondisi wajib punya metrik, operator, dan nilai yang valid."
+        conditions.append({'metric': metric, 'op': op, 'value': value.strip()})
+    if not conditions:
+        return "Minimal satu kondisi."
 
-        if User.query.filter_by(username=username).first():  # Cek apakah username sudah ada
-            flash("Username already taken!", "error")
-            return render_template('register.html')
+    rule.code, rule.name, rule.severity = code, name, severity
+    rule.description = request.form.get('description', '').strip()[:255]
+    rule.priority = int(request.form.get('priority') or 100)
+    rule.enabled = bool(request.form.get('enabled'))
+    rule.conditions = json.dumps(conditions)
+    return None
 
-        hashed_password = generate_password_hash(password, method='pbkdf2:sha256')
 
-        new_user = User(username=username, password=hashed_password)  # Simpan username
-        db.session.add(new_user)
-        db.session.commit()
-
-        flash("Registration successful! Please login.", "success")
-        return redirect(url_for('login'))
-
-    return render_template('register.html')
-
-@app.route('/generate-hash')
+@app.route('/rules')
 @login_required
-def generate_hash():
-    password = 'password123'
-    hashed_password = generate_password_hash(password)
-    return f"Hashed password for 'password123': {hashed_password}"
+def rules_page():
+    rules = Rule.query.order_by(Rule.priority).all()
+
+    # Simulator: uji fakta terhadap basis aturan tanpa menyimpan apa pun
+    simulation = None
+    if request.args.get('simulate'):
+        code = request.args.get('sim_code', '').strip()
+        rt = request.args.get('sim_rt', '').strip()
+        error = request.args.get('sim_error', 'none')
+        facts = {
+            'status_code': int(code) if code.isdigit() and error == 'none' else None,
+            'response_time_ms': int(rt) if rt.isdigit() and error == 'none' else None,
+            'error_type': error if error in rule_engine.ERROR_TYPES else 'none',
+        }
+        simulation = {'facts': facts, 'result': rule_engine.evaluate(facts, [r.as_dict() for r in rules])}
+
+    return render_template('rules.html', rules=rules, simulation=simulation,
+                           describe=rule_engine.describe_condition)
+
+
+@app.route('/rules/new', methods=['GET', 'POST'])
+@app.route('/rules/<int:id>/edit', methods=['GET', 'POST'])
+@login_required
+def rule_form(id=None):
+    rule = db.session.get(Rule, id) if id else Rule(enabled=True, priority=100, conditions='[]')
+    if rule is None:
+        flash("Aturan tidak ditemukan.", "error")
+        return redirect(url_for('rules_page'))
+
+    if request.method == 'POST':
+        error = rule_from_form(rule)
+        if error:
+            flash(error, "error")
+        else:
+            if not id:
+                db.session.add(rule)
+            db.session.commit()
+            flash(f"Aturan {rule.code} disimpan.", "success")
+            return redirect(url_for('rules_page'))
+
+    return render_template('rule_form.html', rule=rule, metrics=rule_engine.METRICS,
+                           operators=rule_engine.OPERATORS, severities=rule_engine.SEVERITIES)
+
+
+@app.route('/rules/<int:id>/toggle', methods=['POST'])
+@login_required
+def rule_toggle(id):
+    rule = db.get_or_404(Rule, id)
+    rule.enabled = not rule.enabled
+    db.session.commit()
+    flash(f"Aturan {rule.code} {'diaktifkan' if rule.enabled else 'dinonaktifkan'}.", "success")
+    return redirect(url_for('rules_page'))
+
+
+@app.route('/rules/<int:id>/delete', methods=['POST'])
+@login_required
+def rule_delete(id):
+    rule = db.get_or_404(Rule, id)
+    db.session.delete(rule)
+    db.session.commit()
+    flash(f"Aturan {rule.code} dihapus.", "success")
+    return redirect(url_for('rules_page'))
+
+
+@app.route('/rules/reset', methods=['POST'])
+@login_required
+def rules_reset():
+    Rule.query.delete()
+    seed_rules()
+    flash("Basis aturan dikembalikan ke bawaan (R01–R05).", "success")
+    return redirect(url_for('rules_page'))
+
+
+# ============================================================
+# Laporan
+# ============================================================
+def parse_date(value, default):
+    try:
+        return datetime.strptime(value, '%Y-%m-%d')
+    except (TypeError, ValueError):
+        return default
+
+
+def build_report(start, end):
+    """Ringkasan per domain untuk rentang [start, end)."""
+    rows = (db.session.query(
+                DomainHistory.domain_id,
+                func.count(DomainHistory.id),
+                func.sum(case((DomainHistory.status == 'Normal', 1), else_=0)),
+                func.sum(case((DomainHistory.status == 'Warning', 1), else_=0)),
+                func.sum(case((DomainHistory.status == 'Critical', 1), else_=0)),
+                func.avg(DomainHistory.response_time_ms),
+                func.max(DomainHistory.response_time_ms))
+            .filter(DomainHistory.timestamp >= start, DomainHistory.timestamp < end)
+            .group_by(DomainHistory.domain_id).all())
+    stats = {r[0]: r[1:] for r in rows}
+
+    incidents = Incident.query.filter(Incident.started_at >= start, Incident.started_at < end).all()
+    by_domain = defaultdict(list)
+    for inc in incidents:
+        by_domain[inc.domain_id].append(inc)
+
+    report = []
+    for d in Domain.query.order_by(Domain.nomor).all():
+        total, normal, warning, critical, avg_rt, max_rt = stats.get(d.id, (0, 0, 0, 0, None, None))
+        incs = by_domain.get(d.id, [])
+        latencies = [i.notify_latency.total_seconds() for i in incs if i.notify_latency]
+        downtime = sum((i.duration for i in incs if i.severity == 'Critical'), timedelta())
+        report.append({
+            'domain': d, 'total': total, 'normal': int(normal or 0), 'warning': int(warning or 0),
+            'critical': int(critical or 0),
+            'uptime': round(100 * (total - int(critical or 0)) / total, 2) if total else None,
+            'avg_rt': int(avg_rt) if avg_rt is not None else None, 'max_rt': max_rt,
+            'incidents': len(incs), 'downtime': downtime,
+            'avg_latency': round(sum(latencies) / len(latencies)) if latencies else None,
+        })
+    return report
+
+
+@app.route('/reports')
+@login_required
+def reports():
+    today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    start = parse_date(request.args.get('start'), today - timedelta(days=6))
+    end_day = parse_date(request.args.get('end'), today)
+    if end_day < start:
+        start, end_day = end_day, start
+    report = build_report(start, end_day + timedelta(days=1))
+
+    if request.args.get('format') == 'csv':
+        out = io.StringIO()
+        writer = csv.writer(out)
+        writer.writerow(['No', 'Domain', 'Jumlah cek', 'Normal', 'Warning', 'Critical', 'Uptime (%)',
+                         'Rata-rata respons (ms)', 'Respons maks (ms)', 'Insiden', 'Downtime (detik)',
+                         'Rata-rata latensi notifikasi (detik)'])
+        for r in report:
+            writer.writerow([r['domain'].nomor, r['domain'].nama, r['total'], r['normal'], r['warning'],
+                             r['critical'], r['uptime'], r['avg_rt'], r['max_rt'], r['incidents'],
+                             int(r['downtime'].total_seconds()), r['avg_latency']])
+        filename = f"laporan-monitoring_{start:%Y%m%d}-{end_day:%Y%m%d}.csv"
+        return Response('﻿' + out.getvalue(), mimetype='text/csv',
+                        headers={'Content-Disposition': f'attachment; filename={filename}'})
+
+    checked = [r for r in report if r['total']]
+    summary = {
+        'checks': sum(r['total'] for r in report),
+        'uptime': round(sum(r['uptime'] for r in checked) / len(checked), 2) if checked else None,
+        'incidents': sum(r['incidents'] for r in report),
+        'avg_rt': round(sum(r['avg_rt'] for r in checked if r['avg_rt']) /
+                        max(1, len([r for r in checked if r['avg_rt']]))) if checked else None,
+    }
+    return render_template('reports.html', report=report, summary=summary,
+                           start=start, end=end_day)
+
+
+# ============================================================
+# Inisialisasi database
+# ============================================================
+def ensure_database():
+    """Buat database MySQL jika belum ada (misal: monitoring_domain)."""
+    url = make_url(app.config['SQLALCHEMY_DATABASE_URI'])
+    if url.get_backend_name() != 'mysql' or not url.database:
+        return
+    engine = create_engine(url.set(database=None))
+    with engine.connect() as conn:
+        conn.execute(text(
+            f"CREATE DATABASE IF NOT EXISTS `{url.database}` "
+            "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+        ))
+    engine.dispose()
+
+
+def upgrade_schema():
+    """Tambahkan kolom/indeks baru ke tabel lama (db.create_all tidak mengubah tabel yang sudah ada)."""
+    if db.engine.dialect.name != 'mysql':
+        return
+    inspector = db.inspect(db.engine)
+    statements = []
+
+    def columns(table):
+        return {c['name']: c for c in inspector.get_columns(table)}
+
+    history_cols = columns('domain_history')
+    for name, ddl in [('response_time_ms', 'INT NULL'), ('error_type', 'VARCHAR(20) NULL'),
+                      ('rule_code', 'VARCHAR(10) NULL')]:
+        if name not in history_cols:
+            statements.append(f"ALTER TABLE domain_history ADD COLUMN {name} {ddl}")
+    if 'ix_domain_history_domain_time' not in {i['name'] for i in inspector.get_indexes('domain_history')}:
+        statements.append("CREATE INDEX ix_domain_history_domain_time ON domain_history (domain_id, timestamp)")
+
+    domain_cols = columns('domains')
+    if 'fail_streak' not in domain_cols:
+        statements.append("ALTER TABLE domains ADD COLUMN fail_streak INT NOT NULL DEFAULT 0")
+    if 'bad_since' not in domain_cols:
+        statements.append("ALTER TABLE domains ADD COLUMN bad_since DATETIME NULL")
+    if getattr(domain_cols['nama']['type'], 'length', 255) < 255:
+        statements.append("ALTER TABLE domains MODIFY nama VARCHAR(255) NOT NULL")
+    statements.append("ALTER TABLE domains MODIFY status VARCHAR(20) NOT NULL DEFAULT 'Normal'")
+
+    # Status lama (Active/Inactive) -> klasifikasi baru (Normal/Critical)
+    for table in ('domains', 'domain_history'):
+        statements.append(f"UPDATE {table} SET status = CASE status WHEN 'Active' THEN 'Normal' "
+                          f"ELSE 'Critical' END WHERE status NOT IN ('Normal', 'Warning', 'Critical')")
+
+    for sql in statements:
+        db.session.execute(text(sql))
+    db.session.commit()
+
+
+def seed_rules():
+    if Rule.query.count():
+        return
+    for r in rule_engine.DEFAULT_RULES:
+        db.session.add(Rule(code=r['code'], name=r['name'], description=r['description'],
+                            severity=r['severity'], priority=r['priority'],
+                            conditions=json.dumps(r['conditions']), enabled=True))
+    db.session.commit()
+    logging.info("Basis aturan bawaan (R01–R05) dibuat.")
+
+
+def init_db():
+    ensure_database()
+    with app.app_context():
+        db.create_all()  # Buat tabel baru (rules, incidents) jika belum ada
+        upgrade_schema()
+        seed_rules()
+        if DEV_MODE:
+            get_or_create_dev_user()
+
 
 if __name__ == '__main__':
-    with app.app_context():
-        print("Attempting to create tables...")
-        db.create_all()  # Buat semua tabel jika belum ada
-        print("Tables should be created or already exist.")
-    print("Starting the Flask application...")  # Pesan ini akan muncul di terminal
-    debug = True
-    # Saat debug, reloader menjalankan 2 proses; scheduler hanya dijalankan di proses child
+    debug = DEV_MODE
+    # Saat debug, reloader menjalankan 2 proses; inisialisasi & scheduler hanya di proses child
     # agar pengecekan domain dan notifikasi Telegram tidak terkirim dobel.
     if not debug or os.environ.get('WERKZEUG_RUN_MAIN') == 'true':
+        init_db()
         start_scheduler()
-    app.run(debug=debug)  # Jalankan server Flask
+        if DEV_MODE:
+            print(f"DEV_MODE aktif: tombol Akses Cepat tersedia (user '{DEV_USERNAME}').")
+    app.run(debug=debug)

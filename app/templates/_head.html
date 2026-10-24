@@ -1,0 +1,57 @@
+{# Aset bersama landing & login: Bootstrap 5 (komponen: modal, form, tombol) + Tailwind (layout & utilitas).
+   Tailwind memakai prefix "tw-" dan preflight dimatikan agar tidak bentrok dengan class Bootstrap. #}
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com/3.4.1"></script>
+<script>
+  tailwind.config = {
+    prefix: 'tw-',
+    corePlugins: { preflight: false },
+    theme: {
+      extend: {
+        fontFamily: { sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'] },
+        colors: { brand: { 50: '#eef2ff', 100: '#e0e7ff', 400: '#818cf8', 500: '#6366f1', 600: '#4f46e5', 700: '#4338ca' } },
+      },
+    },
+  };
+</script>
+<style>
+  :root {
+    --bs-font-sans-serif: "Plus Jakarta Sans", system-ui, sans-serif;
+    --bs-primary: #4f46e5;
+    --bs-primary-rgb: 79, 70, 229;
+  }
+  body { font-family: var(--bs-font-sans-serif); }
+  /* Pengganti preflight Tailwind untuk border: tanpa ini class tw-border* tidak terlihat.
+     :where() = specificity 0, jadi class Tailwind/Bootstrap tetap menang. */
+  :where([class*="tw-border"]) { border-width: 0; border-style: solid; }
+  /* Tabel aplikasi: padding tepi & header abu-abu (selector Bootstrap lebih spesifik dari utilitas tw-) */
+  .table > :not(caption) > * > :first-child { padding-left: 1.25rem; }
+  .table > :not(caption) > * > :last-child { padding-right: 1.25rem; }
+  .table > thead > tr > th { color: #64748b; background: #f8fafc; padding-top: .75rem; padding-bottom: .75rem; }
+  .btn-primary {
+    --bs-btn-bg: #4f46e5; --bs-btn-border-color: #4f46e5;
+    --bs-btn-hover-bg: #4338ca; --bs-btn-hover-border-color: #4338ca;
+    --bs-btn-active-bg: #3730a3; --bs-btn-active-border-color: #3730a3;
+  }
+  .form-control:focus, .form-check-input:focus { border-color: #818cf8; box-shadow: 0 0 0 .25rem rgba(99, 102, 241, .2); }
+  .form-check-input:checked { background-color: #4f46e5; border-color: #4f46e5; }
+  .bg-grid {
+    background-image:
+      linear-gradient(rgba(255,255,255,.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,.05) 1px, transparent 1px);
+    background-size: 40px 40px;
+  }
+  .pulse-dot { position: relative; }
+  .pulse-dot::after {
+    content: ""; position: absolute; inset: 0; border-radius: 9999px;
+    background: inherit; animation: pulse-ring 1.8s ease-out infinite;
+  }
+  @keyframes pulse-ring { 0% { transform: scale(1); opacity: .7; } 100% { transform: scale(2.6); opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .pulse-dot::after { animation: none; } }
+</style>

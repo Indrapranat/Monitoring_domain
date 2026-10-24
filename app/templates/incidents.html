@@ -1,0 +1,61 @@
+{% extends '_app_base.html' %}
+{% from '_macros.html' import status_badge, rule_chip, card %}
+
+{% block title %}Insiden{% endblock %}
+{% block breadcrumb %}<span class="tw-text-sm tw-text-slate-500">Insiden</span>{% endblock %}
+{% block page_title %}Insiden{% endblock %}
+{% block page_subtitle %}Gangguan yang terkonfirmasi setelah {{ confirm_checks }}× pengecekan non-Normal berturut-turut.{% endblock %}
+
+{% block content %}
+<div class="tw-mb-4 tw-inline-flex tw-rounded-lg tw-border tw-border-slate-200 tw-bg-white tw-p-1" role="tablist">
+  {% for key, label in [('all', 'Semua'), ('open', 'Terbuka'), ('resolved', 'Pulih')] %}
+  <a href="{{ url_for('incidents', state=key) }}" role="tab" aria-selected="{{ 'true' if state == key else 'false' }}"
+     class="tw-rounded-md tw-px-3 tw-py-1.5 tw-text-sm tw-font-medium tw-no-underline {{ 'tw-bg-slate-900 tw-text-white' if state == key else 'tw-text-slate-600 hover:tw-text-slate-900' }}">{{ label }}</a>
+  {% endfor %}
+</div>
+
+{% call card() %}
+  {% if incidents %}
+  <div class="table-responsive">
+    <table class="table align-middle tw-m-0 tw-text-sm">
+      <thead class="tw-text-xs tw-uppercase tw-tracking-wide">
+        <tr>
+          <th>Domain</th><th>Tingkat</th><th>Penyebab</th><th>Mulai</th>
+          <th title="Selisih waktu antara pengecekan gagal pertama dan notifikasi Telegram terkirim">Latensi notifikasi</th>
+          <th>Durasi</th><th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for inc in incidents %}
+        <tr>
+          <td class="tw-max-w-[14rem]">
+            <a href="{{ url_for('domain_history', id=inc.domain_id) }}" class="tw-block tw-truncate tw-font-medium tw-text-slate-900 tw-no-underline hover:tw-text-brand-600">{{ inc.domain.nama | host }}</a>
+          </td>
+          <td>{{ status_badge(inc.severity) }}</td>
+          <td class="tw-text-slate-600"><span class="tw-mr-1">{{ rule_chip(inc.rule_code) }}</span>{{ inc.cause.split(' ', 1)[1] if inc.rule_code and ' ' in inc.cause else inc.cause }}</td>
+          <td class="tw-tabular-nums tw-text-slate-600 tw-whitespace-nowrap">{{ inc.started_at.strftime('%d/%m/%Y %H:%M:%S') }}</td>
+          <td class="tw-tabular-nums tw-text-slate-600">
+            {% if inc.notified_at %}{{ inc.notify_latency | duration }}{% else %}<span class="tw-text-slate-400" title="Telegram gagal / belum dikonfigurasi">tidak terkirim</span>{% endif %}
+          </td>
+          <td class="tw-tabular-nums tw-text-slate-600 tw-whitespace-nowrap">{{ inc.duration | duration }}</td>
+          <td class="tw-whitespace-nowrap">
+            {% if inc.resolved_at %}
+              <span class="tw-text-xs tw-font-medium tw-text-emerald-700"><i class="bi bi-check2-circle"></i> Pulih {{ inc.resolved_at.strftime('%d/%m %H:%M') }}</span>
+            {% else %}
+              <span class="tw-inline-flex tw-items-center tw-gap-1.5 tw-text-xs tw-font-semibold tw-text-rose-600"><span class="pulse-dot tw-w-2 tw-h-2 tw-rounded-full tw-bg-rose-500"></span>Terbuka</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="tw-p-12 tw-text-center">
+    <span class="tw-mx-auto tw-grid tw-place-items-center tw-w-12 tw-h-12 tw-rounded-full tw-bg-emerald-50 tw-text-emerald-600 tw-text-xl"><i class="bi bi-shield-check"></i></span>
+    <h3 class="tw-mt-4 tw-text-base tw-font-semibold tw-text-slate-900">Tidak ada insiden</h3>
+    <p class="tw-m-0 tw-text-sm tw-text-slate-500">Insiden muncul di sini saat sebuah domain {{ confirm_checks }}× berturut-turut tidak Normal.</p>
+  </div>
+  {% endif %}
+{% endcall %}
+{% endblock %}

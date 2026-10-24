@@ -1,0 +1,172 @@
+"""Integration test aplikasi Flask memakai SQLite di memori (database MySQL tidak disentuh).
+
+Request HTTP ke domain dan pengiriman Telegram diganti tiruan (mock).
+Jalankan dari root project:  env\\Scripts\\python.exe -m unittest discover -s tests -v
+"""
+import os
+import sys
+import unittest
+from datetime import datetime, timedelta
+from unittest import mock
+
+os.environ['DATABASE_URL'] = 'sqlite://'
+os.environ['DEV_MODE'] = 'true'
+os.environ['CONFIRM_CHECKS'] = '3'
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'app'))
+
+import app as monitoring  # noqa: E402
+from app import Domain, DomainHistory, Incident, app, db  # noqa: E402
+
+OK = {'status_code': 200, 'response_time_ms': 300, 'error_type': 'none'}
+SLOW = {'status_code': 200, 'response_time_ms': 5000, 'error_type': 'none'}
+DOWN = {'status_code': None, 'response_time_ms': None, 'error_type': 'timeout'}
+
+
+class AppTestCase(unittest.TestCase):
+    def setUp(self):
+        app.config.update(TESTING=True, WTF_CSRF_ENABLED=False)
+        self.ctx = app.app_context()
+        self.ctx.push()
+        db.drop_all()
+        db.create_all()
+        monitoring.seed_rules()
+        monitoring.login_failures.clear()
+        self.sent = []
+        patcher = mock.patch.object(monitoring, 'send_telegram_notification',
+                                    side_effect=lambda msg: self.sent.append(msg) or True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.client = app.test_client()
+
+    def tearDown(self):
+        db.session.remove()
+        self.ctx.pop()
+
+    def add_domain(self, url='http://contoh.test'):
+        d = Domain(nomor=1, nama=url, status='Normal', fail_streak=0)
+        db.session.add(d)
+        db.session.commit()
+        return d
+
+    def run_check(self, domain, facts, minutes=0):
+        now = datetime(2026, 10, 24, 10, 0) + timedelta(minutes=minutes)
+        monitoring.record_check(domain, facts, monitoring.load_rules(), now=now)
+        db.session.commit()
+
+    def login(self):
+        self.client.post('/dev-login')
+
+
+class IncidentFlowTest(AppTestCase):
+    def test_incident_opens_only_after_confirmation(self):
+        d = self.add_domain()
+        self.run_check(d, DOWN, 0)
+        self.run_check(d, DOWN, 1)
+        self.assertEqual(Incident.query.count(), 0, 'belum boleh ada insiden sebelum 3x gagal')
+        self.assertEqual(self.sent, [])
+
+        self.run_check(d, DOWN, 2)
+        inc = Incident.query.one()
+        self.assertEqual(inc.severity, 'Critical')
+        self.assertEqual(inc.rule_code, 'R01')
+        self.assertEqual(inc.started_at, datetime(2026, 10, 24, 10, 0), 'mulai = gagal pertama')
+        self.assertIsNotNone(inc.notified_at)
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn('CRITICAL', self.sent[0])
+
+        self.run_check(d, DOWN, 3)
+        self.assertEqual(len(self.sent), 1, 'tidak ada notifikasi berulang untuk insiden yang sama')
+
+    def test_single_failure_does_not_alert(self):
+        d = self.add_domain()
+        self.run_check(d, DOWN, 0)
+        self.run_check(d, OK, 1)
+        self.assertEqual(Incident.query.count(), 0)
+        self.assertEqual(d.fail_streak, 0)
+        self.assertEqual(self.sent, [])
+
+    def test_escalation_and_recovery(self):
+        d = self.add_domain()
+        for i in range(3):
+            self.run_check(d, SLOW, i)
+        inc = Incident.query.one()
+        self.assertEqual(inc.severity, 'Warning')
+
+        self.run_check(d, DOWN, 3)
+        self.assertEqual(inc.severity, 'Critical')
+        self.assertIn('ESKALASI', self.sent[-1])
+
+        self.run_check(d, OK, 4)
+        self.assertEqual(inc.resolved_at, datetime(2026, 10, 24, 10, 4))
+        self.assertIn('PULIH', self.sent[-1])
+        self.assertEqual(len(self.sent), 3)
+        self.assertEqual(d.status, 'Normal')
+
+    def test_history_records_classification(self):
+        d = self.add_domain()
+        self.run_check(d, SLOW, 0)
+        h = DomainHistory.query.one()
+        self.assertEqual((h.status, h.rule_code, h.response_time_ms, h.http_status), ('Warning', 'R04', 5000, '200'))
+
+
+class SecurityTest(AppTestCase):
+    def test_pages_require_login(self):
+        for url in ['/dashboard', '/incidents', '/reports', '/rules', '/add_domain', '/users/new']:
+            with self.subTest(url):
+                self.assertEqual(self.client.get(url).status_code, 302)
+
+    def test_register_removed(self):
+        self.assertEqual(self.client.get('/register').status_code, 404)
+
+    def test_csrf_required(self):
+        app.config['WTF_CSRF_ENABLED'] = True
+        self.assertEqual(self.client.post('/login', data={'username': 'x', 'password': 'y'}).status_code, 400)
+
+    def test_login_rate_limit(self):
+        for _ in range(monitoring.LOGIN_MAX_FAILS):
+            self.client.post('/login', data={'username': 'x', 'password': 'salah'})
+        resp = self.client.post('/login', data={'username': 'x', 'password': 'salah'})
+        self.assertEqual(resp.status_code, 429)
+
+
+class PagesTest(AppTestCase):
+    def test_all_pages_render(self):
+        d = self.add_domain()
+        for i, f in enumerate([OK, SLOW, DOWN, DOWN, DOWN]):
+            self.run_check(d, f, i)
+        self.login()
+        for url in ['/dashboard', f'/domain-history/{d.id}', f'/edit-domain/{d.id}', '/incidents',
+                    '/incidents?state=open', '/rules', '/rules/new', '/rules/1/edit',
+                    '/rules?simulate=1&sim_code=503&sim_rt=100&sim_error=none', '/reports',
+                    '/reports?start=2026-10-01&end=2026-10-31', '/add_domain', '/users/new', '/api/domain-status']:
+            with self.subTest(url):
+                self.assertEqual(self.client.get(url).status_code, 200)
+
+    def test_simulator_shows_result(self):
+        self.login()
+        html = self.client.get('/rules?simulate=1&sim_code=404&sim_rt=100&sim_error=none').get_data(as_text=True)
+        self.assertIn('R03 Client error (4xx)', html)
+
+    def test_report_csv(self):
+        d = self.add_domain()
+        self.run_check(d, OK, 0)
+        self.login()
+        resp = self.client.get('/reports?start=2026-10-24&end=2026-10-24&format=csv')
+        self.assertEqual(resp.mimetype, 'text/csv')
+        self.assertIn('http://contoh.test,1,1,0,0,100.0', resp.get_data(as_text=True))
+
+    def test_rule_crud(self):
+        self.login()
+        self.client.post('/rules/new', data={
+            'code': 'R06', 'name': 'Sangat lambat', 'severity': 'Critical', 'priority': '35', 'enabled': '1',
+            'metric': ['response_time_ms', ''], 'op': ['gt', 'eq'], 'value': ['8000', ''],
+        })
+        rule = monitoring.Rule.query.filter_by(code='R06').one()
+        self.assertEqual(rule.condition_list, [{'metric': 'response_time_ms', 'op': 'gt', 'value': '8000'}])
+        d = self.add_domain()
+        self.run_check(d, {'status_code': 200, 'response_time_ms': 9000, 'error_type': 'none'})
+        self.assertEqual(d.status, 'Critical')
+
+
+if __name__ == '__main__':
+    unittest.main()

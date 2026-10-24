@@ -1,0 +1,87 @@
+{% extends '_app_base.html' %}
+
+{% block title %}{{ 'Edit' if rule.id else 'Tambah' }} Aturan{% endblock %}
+{% block breadcrumb %}
+  <nav class="tw-text-sm tw-text-slate-500" aria-label="breadcrumb">
+    <a href="{{ url_for('rules_page') }}" class="tw-text-slate-500 tw-no-underline hover:tw-text-slate-900">Aturan</a>
+    <i class="bi bi-chevron-right tw-mx-1 tw-text-xs"></i> <span class="tw-text-slate-900">{{ rule.code or 'Baru' }}</span>
+  </nav>
+{% endblock %}
+{% block page_title %}{{ ('Edit aturan ' ~ rule.code) if rule.id else 'Aturan baru' }}{% endblock %}
+{% block page_subtitle %}Semua kondisi harus terpenuhi (AND). Untuk logika OR, buat beberapa aturan dengan kesimpulan yang sama.{% endblock %}
+
+{% block content %}
+{% set conds = rule.condition_list %}
+<form method="POST" class="row g-4">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div class="col-xl-8">
+    <div class="tw-rounded-2xl tw-border tw-border-slate-200 tw-bg-white tw-p-6">
+      <div class="row g-3">
+        <div class="col-sm-3">
+          <label class="form-label tw-text-sm tw-font-semibold" for="code">Kode</label>
+          <input class="form-control tw-font-mono" id="code" name="code" maxlength="10" required value="{{ rule.code or '' }}" placeholder="R06">
+        </div>
+        <div class="col-sm-9">
+          <label class="form-label tw-text-sm tw-font-semibold" for="name">Nama aturan</label>
+          <input class="form-control" id="name" name="name" maxlength="100" required value="{{ rule.name or '' }}" placeholder="mis. Respons sangat lambat">
+        </div>
+        <div class="col-12">
+          <label class="form-label tw-text-sm tw-font-semibold" for="description">Keterangan <span class="tw-font-normal tw-text-slate-400">(opsional)</span></label>
+          <input class="form-control" id="description" name="description" maxlength="255" value="{{ rule.description or '' }}">
+        </div>
+      </div>
+
+      <h2 class="tw-mt-6 tw-mb-1 tw-text-sm tw-font-semibold tw-text-slate-900">Kondisi (IF)</h2>
+      <p class="tw-mb-3 tw-text-xs tw-text-slate-500">
+        Nilai <em>antara</em> ditulis <code>min,max</code> (mis. <code>500,599</code>). Nilai <em>salah satu dari</em> dipisah koma.
+        Jenis error: {% for k in error_types %}<code>{{ k }}</code>{{ ', ' if not loop.last }}{% endfor %}.
+      </p>
+      {% for i in range(4) %}
+      {% set c = conds[i] if i < conds | length else {} %}
+      <div class="row g-2 tw-mb-2 tw-items-center">
+        <div class="col-auto tw-w-14 tw-text-xs tw-font-bold tw-text-brand-600">{{ 'IF' if i == 0 else 'AND' }}</div>
+        <div class="col">
+          <select class="form-select form-select-sm" name="metric" aria-label="Metrik kondisi {{ i + 1 }}">
+            <option value="">{{ '— pilih metrik —' if i == 0 else '— (kosong) —' }}</option>
+            {% for key, label in metrics.items() %}<option value="{{ key }}" {{ 'selected' if c.get('metric') == key }}>{{ label }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="col-3">
+          <select class="form-select form-select-sm" name="op" aria-label="Operator kondisi {{ i + 1 }}">
+            {% for key, label in operators.items() %}<option value="{{ key }}" {{ 'selected' if c.get('op') == key }}>{{ label }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="col-3">
+          <input class="form-control form-control-sm tw-font-mono" name="value" value="{{ c.get('value', '') }}" aria-label="Nilai kondisi {{ i + 1 }}">
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="col-xl-4">
+    <div class="tw-rounded-2xl tw-border tw-border-slate-200 tw-bg-white tw-p-6">
+      <h2 class="tw-mb-3 tw-text-sm tw-font-semibold tw-text-slate-900">Kesimpulan (THEN)</h2>
+      <div class="tw-mb-4 tw-flex tw-flex-col tw-gap-2">
+        {% for s in severities %}
+        <label class="tw-flex tw-items-center tw-gap-2 tw-rounded-lg tw-border tw-border-slate-200 tw-px-3 tw-py-2 tw-text-sm hover:tw-bg-slate-50">
+          <input class="form-check-input tw-m-0" type="radio" name="severity" value="{{ s }}" {{ 'checked' if rule.severity == s or (not rule.severity and s == 'Warning') }}>
+          {{ s }}
+        </label>
+        {% endfor %}
+      </div>
+      <label class="form-label tw-text-sm tw-font-semibold" for="priority">Prioritas</label>
+      <input type="number" class="form-control tw-mb-1" id="priority" name="priority" value="{{ rule.priority or 100 }}">
+      <div class="form-text tw-mb-4">Angka kecil didahulukan jika ada dua aturan dengan tingkat yang sama.</div>
+      <div class="form-check form-switch tw-mb-5">
+        <input class="form-check-input" type="checkbox" role="switch" id="enabled" name="enabled" value="1" {{ 'checked' if rule.enabled }}>
+        <label class="form-check-label tw-text-sm" for="enabled">Aturan aktif</label>
+      </div>
+      <div class="d-flex gap-2">
+        <button class="btn btn-primary flex-fill tw-font-semibold"><i class="bi bi-check-lg me-1"></i>Simpan</button>
+        <a href="{{ url_for('rules_page') }}" class="btn btn-light">Batal</a>
+      </div>
+    </div>
+  </div>
+</form>
+{% endblock %}

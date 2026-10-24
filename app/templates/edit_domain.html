@@ -1,17 +1,43 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Edit Domain</title>
-</head>
-<body>
-    <h2>Edit Domain</h2>
-    <form method="POST">
-        <label>Nama Domain:</label>
-        <input type="text" name="domain" value="{{ domain.domain }}" required>
-        <br>
-        <button type="submit">Simpan</button>
+{% extends '_app_base.html' %}
+{% from '_macros.html' import status_badge %}
+
+{% block title %}Edit Domain{% endblock %}
+{% block breadcrumb %}
+  <nav class="tw-text-sm tw-text-slate-500" aria-label="breadcrumb">
+    <a href="{{ url_for('dashboard') }}" class="tw-text-slate-500 tw-no-underline hover:tw-text-slate-900">Dashboard</a>
+    <i class="bi bi-chevron-right tw-mx-1 tw-text-xs"></i> <span class="tw-text-slate-900">Edit Domain</span>
+  </nav>
+{% endblock %}
+{% block page_title %}Edit Domain{% endblock %}
+{% block page_subtitle %}Status saat ini: {{ status_badge(domain.status) }}{% endblock %}
+
+{% block content %}
+<div class="row">
+  <div class="col-lg-7 col-xl-6">
+    <form method="POST" class="needs-validation tw-rounded-2xl tw-border tw-border-slate-200 tw-bg-white tw-p-6" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="mb-4">
+        <label for="domain" class="form-label tw-text-sm tw-font-semibold tw-text-slate-900">URL Domain</label>
+        <div class="input-group">
+          <span class="input-group-text tw-bg-slate-50"><i class="bi bi-globe2"></i></span>
+          <input type="text" class="form-control" id="domain" name="domain" value="{{ domain.nama }}" required autofocus>
+          <div class="invalid-feedback">URL domain wajib diisi.</div>
+        </div>
+        <div class="form-text">Setelah disimpan, domain langsung dicek ulang.</div>
+      </div>
+      <div class="d-flex gap-2 tw-border-t tw-border-slate-100 tw-pt-5">
+        <button type="submit" class="btn btn-primary tw-font-semibold"><i class="bi bi-check-lg me-1"></i>Simpan</button>
+        <a href="{{ url_for('dashboard') }}" class="btn btn-light">Batal</a>
+      </div>
     </form>
-</body>
-</html>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  document.querySelector('form.needs-validation').addEventListener('submit', e => {
+    if (!e.target.checkValidity()) { e.preventDefault(); e.target.classList.add('was-validated'); }
+  });
+</script>
+{% endblock %}
