@@ -6,18 +6,16 @@
 {% block page_title %}Basis Aturan{% endblock %}
 {% block page_subtitle %}Aturan IF-THEN untuk mengklasifikasikan setiap hasil pengecekan menjadi Normal, Warning, atau Critical.{% endblock %}
 {% block page_actions %}
-  <form method="POST" action="{{ url_for('rules_reset') }}" data-confirm="Hapus semua aturan dan kembalikan ke bawaan R01–R05?">
+  <form method="POST" action="{{ url_for('rules_reset') }}" data-confirm="Hapus semua aturan dan kembalikan ke bawaan R01–R05 dan S01–S04?">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <button class="btn tw-bg-white tw-border tw-border-slate-200"><i class="bi bi-arrow-counterclockwise me-1"></i>Kembalikan bawaan</button>
   </form>
-  <a href="{{ url_for('rule_form') }}" class="btn btn-primary tw-font-semibold"><i class="bi bi-plus-lg me-1"></i>Aturan baru</a>
 {% endblock %}
 
 {% block content %}
 <div class="row g-4">
   <div class="col-xl-8">
-    {% call card() %}
-      {{ card_header('Daftar aturan', 'Jika beberapa aturan cocok: tingkat paling parah menang, lalu prioritas terkecil.') }}
+    {% macro rule_list(rules, empty_text) %}
       <ul class="tw-list-none tw-m-0 tw-p-0">
         {% for rule in rules %}
         <li class="tw-flex tw-flex-col sm:tw-flex-row tw-gap-3 tw-border-b tw-border-slate-100 tw-px-5 tw-py-4 last:tw-border-0 {{ '' if rule.enabled else 'tw-opacity-50' }}">
@@ -54,16 +52,32 @@
           </div>
         </li>
         {% else %}
-        <li class="tw-p-8 tw-text-center tw-text-sm tw-text-slate-500">Belum ada aturan. Semua pengecekan akan diklasifikasikan sebagai Warning.</li>
+        <li class="tw-p-8 tw-text-center tw-text-sm tw-text-slate-500">{{ empty_text }}</li>
         {% endfor %}
       </ul>
+    {% endmacro %}
+
+    {% call card() %}
+      {% call card_header('Aturan ketersediaan', 'Dari pengecekan HTTP. Jika beberapa cocok: tingkat paling parah menang, lalu prioritas terkecil.') %}
+        <a href="{{ url_for('rule_form', category='availability') }}" class="btn btn-sm btn-light"><i class="bi bi-plus-lg"></i> Tambah</a>
+      {% endcall %}
+      {{ rule_list(rules, 'Belum ada aturan. Semua pengecekan akan diklasifikasikan sebagai Warning.') }}
     {% endcall %}
+
+    <div class="tw-mt-6">
+    {% call card() %}
+      {% call card_header('Aturan keamanan', 'Dari access log (log agent), dihitung per IP. Semua aturan yang cocok dilaporkan sebagai indikasi serangan.') %}
+        <a href="{{ url_for('rule_form', category='security') }}" class="btn btn-sm btn-light"><i class="bi bi-plus-lg"></i> Tambah</a>
+      {% endcall %}
+      {{ rule_list(security_rules, 'Belum ada aturan keamanan. Deteksi serangan tidak aktif.') }}
+    {% endcall %}
+    </div>
   </div>
 
   <!-- Simulator -->
   <div class="col-xl-4">
     {% call card('tw-sticky tw-top-24') %}
-      {{ card_header('Simulator aturan', 'Uji fakta tanpa melakukan request sungguhan.') }}
+      {{ card_header('Simulator aturan ketersediaan', 'Uji fakta tanpa melakukan request sungguhan.') }}
       <form method="GET" action="{{ url_for('rules_page') }}" class="tw-p-5">
         <input type="hidden" name="simulate" value="1">
         {% set f = simulation.facts if simulation else {} %}

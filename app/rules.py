@@ -20,10 +20,25 @@ SEVERITY_RANK = {s: i for i, s in enumerate(SEVERITIES)}
 # Severity jika tidak ada satu pun aturan yang cocok
 FALLBACK_SEVERITY = 'Warning'
 
+CATEGORIES = {
+    'availability': 'Ketersediaan',  # fakta dari pengecekan HTTP berkala
+    'security': 'Keamanan',          # fakta dari access log per IP (dikirim log agent)
+}
+
 METRICS = {
     'status_code': 'Kode HTTP',
     'response_time_ms': 'Waktu respons (ms)',
     'error_type': 'Jenis error',
+    'login_attempts_5m': 'Percobaan login per IP (5 menit)',
+    'auth_failures_5m': 'Respons 401/403 per IP (5 menit)',
+    'requests_1m': 'Request per IP (1 menit)',
+    'sqli_hits_5m': 'Request berpola SQL injection per IP (5 menit)',
+}
+
+METRIC_CATEGORY = {
+    'status_code': 'availability', 'response_time_ms': 'availability', 'error_type': 'availability',
+    'login_attempts_5m': 'security', 'auth_failures_5m': 'security', 'requests_1m': 'security',
+    'sqli_hits_5m': 'security',
 }
 
 OPERATORS = {
@@ -78,6 +93,32 @@ DEFAULT_RULES = [
             {'metric': 'status_code', 'op': 'between', 'value': '200,399'},
             {'metric': 'response_time_ms', 'op': 'lte', 'value': '3000'},
         ],
+    },
+]
+
+# Aturan keamanan: dievaluasi per IP setiap kali log agent mengirim log baru.
+# Berbeda dengan aturan ketersediaan, SEMUA aturan yang cocok menghasilkan kejadian
+# (satu IP bisa sekaligus brute force dan SQL injection), dan tidak ada fallback.
+DEFAULT_SECURITY_RULES = [
+    {
+        'code': 'S01', 'name': 'Indikasi brute force login', 'severity': 'Critical', 'priority': 10,
+        'description': 'Banyak percobaan login (POST ke halaman login) dari satu IP dalam 5 menit.',
+        'conditions': [{'metric': 'login_attempts_5m', 'op': 'gte', 'value': '10'}],
+    },
+    {
+        'code': 'S02', 'name': 'Akses ditolak berulang', 'severity': 'Warning', 'priority': 20,
+        'description': 'Banyak respons 401/403 ke satu IP: indikasi pemindaian atau akses ilegal.',
+        'conditions': [{'metric': 'auth_failures_5m', 'op': 'gte', 'value': '20'}],
+    },
+    {
+        'code': 'S03', 'name': 'Flood request', 'severity': 'Critical', 'priority': 30,
+        'description': 'Jumlah request dari satu IP dalam 1 menit jauh di atas wajar.',
+        'conditions': [{'metric': 'requests_1m', 'op': 'gte', 'value': '120'}],
+    },
+    {
+        'code': 'S04', 'name': 'Indikasi SQL injection', 'severity': 'Critical', 'priority': 40,
+        'description': 'URL berisi pola SQL injection (UNION SELECT, tautologi OR 1=1, komentar SQL, dll.).',
+        'conditions': [{'metric': 'sqli_hits_5m', 'op': 'gte', 'value': '1'}],
     },
 ]
 

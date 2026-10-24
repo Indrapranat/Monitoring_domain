@@ -17,12 +17,14 @@ import csv
 import io
 import json
 import os
+import secrets
 import threading
 import time
 from functools import wraps
 from dotenv import load_dotenv
 
 import rules as rule_engine
+import security
 
 # Muat konfigurasi dari file .env di root project
 load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '.env'))
@@ -54,6 +56,9 @@ CONFIRM_CHECKS = env_int('CONFIRM_CHECKS', 3)    # gagal berturut-turut sebelum 
 REPORT_HOUR = env_int('REPORT_HOUR', 7)          # jam kirim laporan harian ke Telegram (-1 = nonaktif)
 RETENTION_DAYS = env_int('RETENTION_DAYS', 90)   # riwayat lebih lama dari ini dihapus (0 = simpan selamanya)
 MAX_WORKERS = env_int('MAX_WORKERS', 10)         # jumlah domain yang dicek paralel
+ACCESS_LOG_RETENTION_DAYS = env_int('ACCESS_LOG_RETENTION_DAYS', 14)  # access log dari agent disimpan N hari
+SECURITY_COOLDOWN_MINUTES = env_int('SECURITY_COOLDOWN_MINUTES', 10)  # jeda sebelum IP+aturan yang sama dilaporkan lagi
+AGENT_MAX_LINES = 5000                           # batas baris log per kiriman agent
 
 app = Flask(__name__, template_folder='templates')
 
@@ -96,6 +101,8 @@ class Domain(db.Model):
     status = db.Column(db.String(20), nullable=False, default='Normal')  # Normal / Warning / Critical
     fail_streak = db.Column(db.Integer, nullable=False, default=0)  # pengecekan non-Normal berturut-turut
     bad_since = db.Column(db.DateTime)  # waktu pengecekan non-Normal pertama dalam streak
+    agent_token = db.Column(db.String(64), unique=True)  # token log agent untuk deteksi serangan
+    agent_last_seen = db.Column(db.DateTime)              # terakhir agent mengirim log
 
 
 class DomainHistory(db.Model):
@@ -123,6 +130,7 @@ class Rule(db.Model):
     priority = db.Column(db.Integer, nullable=False, default=100)
     conditions = db.Column(db.Text, nullable=False)  # JSON: [{"metric", "op", "value"}, ...]
     enabled = db.Column(db.Boolean, nullable=False, default=True)
+    category = db.Column(db.String(20), nullable=False, default='availability')  # availability / security
 
     @property
     def condition_list(self):
@@ -130,7 +138,46 @@ class Rule(db.Model):
 
     def as_dict(self):
         return {'code': self.code, 'name': self.name, 'severity': self.severity, 'priority': self.priority,
-                'conditions': self.condition_list, 'enabled': self.enabled}
+                'conditions': self.condition_list, 'enabled': self.enabled, 'category': self.category}
+
+
+class AccessLog(db.Model):
+    """Baris access log server target yang dikirim log agent."""
+    __tablename__ = 'access_logs'
+    __table_args__ = (db.Index('ix_access_logs_domain_ip_ts', 'domain_id', 'ip', 'ts'),)
+    id = db.Column(db.Integer, primary_key=True)
+    domain_id = db.Column(db.Integer, db.ForeignKey('domains.id'), nullable=False)
+    ip = db.Column(db.String(45), nullable=False)
+    ts = db.Column(db.DateTime, nullable=False, index=True)
+    method = db.Column(db.String(10), nullable=False)
+    path = db.Column(db.String(512), nullable=False)
+    status = db.Column(db.Integer, nullable=False)
+    user_agent = db.Column(db.String(255))
+    is_login = db.Column(db.Boolean, nullable=False, default=False)
+    sqli = db.Column(db.String(40))  # nama signature SQL injection yang cocok
+
+
+class SecurityEvent(db.Model):
+    """Indikasi serangan hasil aturan keamanan (S01-S04) untuk satu IP."""
+    __tablename__ = 'security_events'
+    id = db.Column(db.Integer, primary_key=True)
+    domain_id = db.Column(db.Integer, db.ForeignKey('domains.id'), nullable=False, index=True)
+    ip = db.Column(db.String(45), nullable=False)
+    rule_code = db.Column(db.String(10), nullable=False)
+    cause = db.Column(db.String(255), nullable=False)
+    severity = db.Column(db.String(10), nullable=False)
+    hits = db.Column(db.Integer, nullable=False)        # nilai metrik tertinggi saat terdeteksi
+    sample = db.Column(db.String(520))                   # contoh request, mis. "GET /produk?id=1' OR 1=1--"
+    first_seen = db.Column(db.DateTime, nullable=False)  # request mencurigakan pertama (waktu log)
+    last_seen = db.Column(db.DateTime, nullable=False)
+    detected_at = db.Column(db.DateTime, nullable=False)
+    notified_at = db.Column(db.DateTime)
+
+    domain = db.relationship('Domain', backref=db.backref('security_events', lazy=True))
+
+    @property
+    def notify_latency(self):
+        return (self.notified_at - self.first_seen) if self.notified_at else None
 
 
 class Incident(db.Model):
@@ -190,8 +237,8 @@ def probe(url):
     return facts
 
 
-def load_rules():
-    return [r.as_dict() for r in Rule.query.order_by(Rule.priority).all()]
+def load_rules(category='availability'):
+    return [r.as_dict() for r in Rule.query.filter_by(category=category).order_by(Rule.priority).all()]
 
 
 def http_label(facts):
@@ -274,6 +321,109 @@ def check_all_domains():
 
 
 # ============================================================
+# Deteksi serangan dari access log (Iterasi 4)
+# ============================================================
+# Fakta keamanan = jumlah request per IP dalam jendela waktu, dengan filter tertentu
+SECURITY_WINDOWS = {
+    'login_attempts_5m': (timedelta(minutes=5), AccessLog.is_login.is_(True)),
+    'auth_failures_5m': (timedelta(minutes=5), AccessLog.status.in_((401, 403))),
+    'requests_1m': (timedelta(minutes=1), None),
+    'sqli_hits_5m': (timedelta(minutes=5), AccessLog.sqli.isnot(None)),
+}
+
+
+def security_facts(domain_id, ip, at):
+    """Hitung fakta keamanan satu IP pada waktu `at` (waktu log terbaru IP tersebut).
+
+    Return (facts, first): nilai tiap metrik dan waktu request pertama yang dihitung.
+    """
+    facts, first = {}, {}
+    for metric, (window, condition) in SECURITY_WINDOWS.items():
+        query = (db.session.query(func.count(AccessLog.id), func.min(AccessLog.ts))
+                 .filter(AccessLog.domain_id == domain_id, AccessLog.ip == ip,
+                         AccessLog.ts > at - window, AccessLog.ts <= at))
+        if condition is not None:
+            query = query.filter(condition)
+        facts[metric], first[metric] = query.one()
+    return facts, first
+
+
+def record_security_event(domain, ip, rule, facts, first, at):
+    """Simpan kejadian baru (dan kirim Telegram), atau perbarui kejadian yang masih dalam cooldown."""
+    metrics = [c['metric'] for c in rule['conditions']]
+    hits = max(facts[m] for m in metrics)
+    recent = (SecurityEvent.query
+              .filter(SecurityEvent.domain_id == domain.id, SecurityEvent.ip == ip,
+                      SecurityEvent.rule_code == rule['code'],
+                      SecurityEvent.last_seen >= at - timedelta(minutes=SECURITY_COOLDOWN_MINUTES))
+              .order_by(SecurityEvent.id.desc()).first())
+    if recent:
+        recent.last_seen = max(recent.last_seen, at)
+        recent.hits = max(recent.hits, hits)
+        return None
+
+    sample_query = AccessLog.query.filter_by(domain_id=domain.id, ip=ip)
+    condition = SECURITY_WINDOWS[metrics[0]][1]
+    if condition is not None:
+        sample_query = sample_query.filter(condition)
+    sample = sample_query.order_by(AccessLog.ts.desc()).first()
+
+    event = SecurityEvent(
+        domain_id=domain.id, ip=ip, rule_code=rule['code'], cause=f"{rule['code']} {rule['name']}",
+        severity=rule['severity'], hits=hits,
+        sample=f"{sample.method} {sample.path}" if sample else None,
+        first_seen=min((first[m] for m in metrics if first.get(m)), default=at),
+        last_seen=at, detected_at=datetime.now(),
+    )
+    db.session.add(event)
+    if send_telegram_notification(format_security_event(domain, event)):
+        event.notified_at = datetime.now()
+    return event
+
+
+def detect_attacks(domain, entries):
+    """Evaluasi aturan keamanan untuk setiap IP yang muncul di kiriman log. Return kejadian baru."""
+    rules = load_rules('security')
+    latest = {}
+    for e in entries:
+        latest[e['ip']] = max(latest.get(e['ip'], e['ts']), e['ts'])
+
+    events = []
+    for ip, at in latest.items():
+        facts, first = security_facts(domain.id, ip, at)
+        # Semua aturan yang cocok dilaporkan (bukan hanya satu kesimpulan seperti aturan ketersediaan)
+        for rule in rule_engine.evaluate(facts, rules)['matched']:
+            event = record_security_event(domain, ip, rule, facts, first, at)
+            if event:
+                events.append(event)
+    return events
+
+
+@app.route('/api/agent/ingest', methods=['POST'])
+@csrf.exempt  # diautentikasi dengan token agent, bukan sesi browser
+def agent_ingest():
+    token = request.headers.get('X-Agent-Token', '')
+    domain = Domain.query.filter_by(agent_token=token).first() if token else None
+    if not domain:
+        return jsonify(error='Token agent tidak valid'), 401
+
+    lines = (request.get_json(silent=True) or {}).get('lines')
+    if not isinstance(lines, list):
+        return jsonify(error='Format body: {"lines": ["baris log", ...]}'), 400
+    if len(lines) > AGENT_MAX_LINES:
+        return jsonify(error=f'Maksimal {AGENT_MAX_LINES} baris per kiriman'), 413
+
+    entries = [e for e in (security.parse_line(str(line)) for line in lines) if e]
+    db.session.add_all(AccessLog(domain_id=domain.id, **e) for e in entries)
+    domain.agent_last_seen = datetime.now()
+    db.session.flush()
+    events = detect_attacks(domain, entries) if entries else []
+    db.session.commit()
+    return jsonify(received=len(lines), parsed=len(entries),
+                   events=[{'rule': e.rule_code, 'ip': e.ip, 'severity': e.severity} for e in events])
+
+
+# ============================================================
 # Notifikasi Telegram
 # ============================================================
 SEVERITY_ICON = {'Normal': '🟢', 'Warning': '🟠', 'Critical': '🔴'}
@@ -322,6 +472,15 @@ def format_incident(domain, incident, facts, escalated=False):
             f"Sejak {incident.started_at:%d/%m %H:%M:%S} ({domain.fail_streak}× cek berturut-turut)")
 
 
+def format_security_event(domain, event):
+    sample = f"\nContoh: <code>{escape(event.sample[:200])}</code>" if event.sample else ""
+    return (f"🛡️ <b>INDIKASI SERANGAN · {event.severity.upper()}</b>\n"
+            f"{escape(event.cause)}\n"
+            f"Domain: {escape(domain.nama)}\n"
+            f"IP: <code>{escape(event.ip)}</code> · {event.hits} request{sample}\n"
+            f"Sejak {event.first_seen:%d/%m %H:%M:%S}")
+
+
 def format_recovery(domain, incident, facts):
     return (f"✅ <b>PULIH</b> · {escape(domain.nama)}\n"
             f"Durasi gangguan: {format_duration(incident.resolved_at - incident.started_at)}\n"
@@ -345,13 +504,16 @@ def send_domain_status_report():
 
 
 def purge_old_history():
-    if RETENTION_DAYS <= 0:
-        return
     with app.app_context():
-        cutoff = datetime.now() - timedelta(days=RETENTION_DAYS)
-        deleted = DomainHistory.query.filter(DomainHistory.timestamp < cutoff).delete()
+        if RETENTION_DAYS > 0:
+            cutoff = datetime.now() - timedelta(days=RETENTION_DAYS)
+            deleted = DomainHistory.query.filter(DomainHistory.timestamp < cutoff).delete()
+            logging.info(f"Retensi: {deleted} riwayat lebih lama dari {RETENTION_DAYS} hari dihapus.")
+        if ACCESS_LOG_RETENTION_DAYS > 0:
+            cutoff = datetime.now() - timedelta(days=ACCESS_LOG_RETENTION_DAYS)
+            deleted = AccessLog.query.filter(AccessLog.ts < cutoff).delete()
+            logging.info(f"Retensi: {deleted} access log lebih lama dari {ACCESS_LOG_RETENTION_DAYS} hari dihapus.")
         db.session.commit()
-        logging.info(f"Retensi: {deleted} riwayat lebih lama dari {RETENTION_DAYS} hari dihapus.")
 
 
 # ============================================================
@@ -390,6 +552,7 @@ def display_host(url):
 
 app.jinja_env.filters['host'] = display_host
 app.jinja_env.filters['duration'] = lambda d: format_duration(d) if d is not None else '—'
+app.jinja_env.globals['now'] = datetime.now
 
 
 @app.context_processor
@@ -398,6 +561,8 @@ def inject_globals():
             'confirm_checks': CONFIRM_CHECKS, 'error_types': rule_engine.ERROR_TYPES}
     if 'username' in session:
         data['open_incident_count'] = Incident.query.filter_by(resolved_at=None).count()
+        data['security_event_count'] = SecurityEvent.query.filter(
+            SecurityEvent.detected_at >= datetime.now() - timedelta(hours=24)).count()
     return data
 
 
@@ -572,6 +737,9 @@ def dashboard():
                            domains=domains, latest=latest, uptime=uptime, avg_rt=avg_rt, counts=counts,
                            open_incidents=Incident.query.filter_by(resolved_at=None)
                                                         .order_by(Incident.started_at.desc()).all(),
+                           security_events=SecurityEvent.query
+                               .filter(SecurityEvent.detected_at >= datetime.now() - timedelta(hours=24))
+                               .order_by(SecurityEvent.detected_at.desc()).limit(5).all(),
                            recent_checks=DomainHistory.query.order_by(DomainHistory.id.desc()).limit(8).all())
 
 
@@ -617,8 +785,11 @@ def domain_history(id):
         for h in reversed(history)
     ]
     incidents = (Incident.query.filter_by(domain_id=id).order_by(Incident.started_at.desc()).limit(10).all())
+    security_events = (SecurityEvent.query.filter_by(domain_id=id)
+                       .order_by(SecurityEvent.detected_at.desc()).limit(10).all())
     return render_template('domain_history.html', domain=domain, history=history[:50], all_history=history,
-                           chart_points=chart_points, slow_threshold=slow_threshold_ms(), incidents=incidents)
+                           chart_points=chart_points, slow_threshold=slow_threshold_ms(), incidents=incidents,
+                           security_events=security_events)
 
 
 @app.route('/add_domain', methods=['GET', 'POST'])
@@ -689,8 +860,8 @@ def delete_domain(id):
         return '', 404
 
     try:
-        DomainHistory.query.filter_by(domain_id=id).delete()
-        Incident.query.filter_by(domain_id=id).delete()
+        for model in (DomainHistory, Incident, AccessLog, SecurityEvent):
+            model.query.filter_by(domain_id=id).delete()
         db.session.delete(domain)
         db.session.commit()
         flash("Domain berhasil dihapus.", "success")
@@ -700,6 +871,40 @@ def delete_domain(id):
         logging.error(f"Error deleting domain {id}: {e}")
         flash("Gagal menghapus domain.", "error")
         return '', 500
+
+
+@app.route('/edit-domain/<int:id>/agent-token', methods=['POST'])
+@login_required
+def agent_token(id):
+    domain = db.get_or_404(Domain, id)
+    if request.form.get('action') == 'revoke':
+        domain.agent_token = None
+        flash("Token agent dicabut. Agent lama tidak bisa mengirim log lagi.", "success")
+    else:
+        domain.agent_token = secrets.token_urlsafe(32)
+        flash("Token agent baru dibuat. Salin perintah di bawah ke server target.", "success")
+    db.session.commit()
+    return redirect(url_for('edit_domain', id=id) + '#agent')
+
+
+# ============================================================
+# Keamanan (indikasi serangan)
+# ============================================================
+@app.route('/security')
+@login_required
+def security_events():
+    hours = {'24h': 24, '7d': 24 * 7, '30d': 24 * 30}.get(request.args.get('range', '7d'), 24 * 7)
+    since = datetime.now() - timedelta(hours=hours)
+    events = (SecurityEvent.query.filter(SecurityEvent.detected_at >= since)
+              .order_by(SecurityEvent.detected_at.desc()).limit(300).all())
+    by_rule = defaultdict(int)
+    for e in events:
+        by_rule[e.rule_code] += 1
+    rules = {r.code: r for r in Rule.query.filter_by(category='security').order_by(Rule.priority)}
+    agents = Domain.query.filter(Domain.agent_token.isnot(None)).order_by(Domain.nomor).all()
+    return render_template('security.html', events=events, by_rule=by_rule, rules=rules, agents=agents,
+                           range_key=request.args.get('range', '7d'),
+                           unique_ips=len({e.ip for e in events}))
 
 
 # ============================================================
@@ -726,10 +931,13 @@ def rule_from_form(rule):
     code = request.form.get('code', '').strip().upper()
     name = request.form.get('name', '').strip()
     severity = request.form.get('severity')
+    category = request.form.get('category', 'availability')
     if not code or not name:
         return "Kode dan nama aturan wajib diisi."
     if severity not in rule_engine.SEVERITIES:
         return "Tingkat keparahan tidak valid."
+    if category not in rule_engine.CATEGORIES:
+        return "Kategori aturan tidak valid."
     if Rule.query.filter(Rule.code == code, Rule.id != rule.id).first():
         return f"Kode {code} sudah dipakai."
 
@@ -740,11 +948,14 @@ def rule_from_form(rule):
             continue
         if metric not in rule_engine.METRICS or op not in rule_engine.OPERATORS or not value.strip():
             return "Setiap kondisi wajib punya metrik, operator, dan nilai yang valid."
+        if rule_engine.METRIC_CATEGORY[metric] != category:
+            return (f"Metrik '{rule_engine.METRICS[metric]}' bukan milik kategori "
+                    f"{rule_engine.CATEGORIES[category]}.")
         conditions.append({'metric': metric, 'op': op, 'value': value.strip()})
     if not conditions:
         return "Minimal satu kondisi."
 
-    rule.code, rule.name, rule.severity = code, name, severity
+    rule.code, rule.name, rule.severity, rule.category = code, name, severity, category
     rule.description = request.form.get('description', '').strip()[:255]
     rule.priority = int(request.form.get('priority') or 100)
     rule.enabled = bool(request.form.get('enabled'))
@@ -755,9 +966,10 @@ def rule_from_form(rule):
 @app.route('/rules')
 @login_required
 def rules_page():
-    rules = Rule.query.order_by(Rule.priority).all()
+    rules = Rule.query.filter_by(category='availability').order_by(Rule.priority).all()
+    security_rules = Rule.query.filter_by(category='security').order_by(Rule.priority).all()
 
-    # Simulator: uji fakta terhadap basis aturan tanpa menyimpan apa pun
+    # Simulator: uji fakta terhadap aturan ketersediaan tanpa menyimpan apa pun
     simulation = None
     if request.args.get('simulate'):
         code = request.args.get('sim_code', '').strip()
@@ -770,7 +982,7 @@ def rules_page():
         }
         simulation = {'facts': facts, 'result': rule_engine.evaluate(facts, [r.as_dict() for r in rules])}
 
-    return render_template('rules.html', rules=rules, simulation=simulation,
+    return render_template('rules.html', rules=rules, security_rules=security_rules, simulation=simulation,
                            describe=rule_engine.describe_condition)
 
 
@@ -778,7 +990,10 @@ def rules_page():
 @app.route('/rules/<int:id>/edit', methods=['GET', 'POST'])
 @login_required
 def rule_form(id=None):
-    rule = db.session.get(Rule, id) if id else Rule(enabled=True, priority=100, conditions='[]')
+    category = request.args.get('category', 'availability')
+    rule = db.session.get(Rule, id) if id else Rule(enabled=True, priority=100, conditions='[]',
+                                                    category=category if category in rule_engine.CATEGORIES
+                                                    else 'availability')
     if rule is None:
         flash("Aturan tidak ditemukan.", "error")
         return redirect(url_for('rules_page'))
@@ -795,6 +1010,7 @@ def rule_form(id=None):
             return redirect(url_for('rules_page'))
 
     return render_template('rule_form.html', rule=rule, metrics=rule_engine.METRICS,
+                           metric_category=rule_engine.METRIC_CATEGORY, categories=rule_engine.CATEGORIES,
                            operators=rule_engine.OPERATORS, severities=rule_engine.SEVERITIES)
 
 
@@ -823,7 +1039,7 @@ def rule_delete(id):
 def rules_reset():
     Rule.query.delete()
     seed_rules()
-    flash("Basis aturan dikembalikan ke bawaan (R01–R05).", "success")
+    flash("Basis aturan dikembalikan ke bawaan (R01–R05 dan S01–S04).", "success")
     return redirect(url_for('rules_page'))
 
 
@@ -856,6 +1072,10 @@ def build_report(start, end):
     for inc in incidents:
         by_domain[inc.domain_id].append(inc)
 
+    attacks = dict(db.session.query(SecurityEvent.domain_id, func.count(SecurityEvent.id))
+                   .filter(SecurityEvent.first_seen >= start, SecurityEvent.first_seen < end)
+                   .group_by(SecurityEvent.domain_id).all())
+
     report = []
     for d in Domain.query.order_by(Domain.nomor).all():
         total, normal, warning, critical, avg_rt, max_rt = stats.get(d.id, (0, 0, 0, 0, None, None))
@@ -869,6 +1089,7 @@ def build_report(start, end):
             'avg_rt': int(avg_rt) if avg_rt is not None else None, 'max_rt': max_rt,
             'incidents': len(incs), 'downtime': downtime,
             'avg_latency': round(sum(latencies) / len(latencies)) if latencies else None,
+            'attacks': attacks.get(d.id, 0),
         })
     return report
 
@@ -888,11 +1109,11 @@ def reports():
         writer = csv.writer(out)
         writer.writerow(['No', 'Domain', 'Jumlah cek', 'Normal', 'Warning', 'Critical', 'Uptime (%)',
                          'Rata-rata respons (ms)', 'Respons maks (ms)', 'Insiden', 'Downtime (detik)',
-                         'Rata-rata latensi notifikasi (detik)'])
+                         'Rata-rata latensi notifikasi (detik)', 'Indikasi serangan'])
         for r in report:
             writer.writerow([r['domain'].nomor, r['domain'].nama, r['total'], r['normal'], r['warning'],
                              r['critical'], r['uptime'], r['avg_rt'], r['max_rt'], r['incidents'],
-                             int(r['downtime'].total_seconds()), r['avg_latency']])
+                             int(r['downtime'].total_seconds()), r['avg_latency'], r['attacks']])
         filename = f"laporan-monitoring_{start:%Y%m%d}-{end_day:%Y%m%d}.csv"
         return Response('﻿' + out.getvalue(), mimetype='text/csv',
                         headers={'Content-Disposition': f'attachment; filename={filename}'})
@@ -902,6 +1123,7 @@ def reports():
         'checks': sum(r['total'] for r in report),
         'uptime': round(sum(r['uptime'] for r in checked) / len(checked), 2) if checked else None,
         'incidents': sum(r['incidents'] for r in report),
+        'attacks': sum(r['attacks'] for r in report),
         'avg_rt': round(sum(r['avg_rt'] for r in checked if r['avg_rt']) /
                         max(1, len([r for r in checked if r['avg_rt']]))) if checked else None,
     }
@@ -949,6 +1171,12 @@ def upgrade_schema():
         statements.append("ALTER TABLE domains ADD COLUMN fail_streak INT NOT NULL DEFAULT 0")
     if 'bad_since' not in domain_cols:
         statements.append("ALTER TABLE domains ADD COLUMN bad_since DATETIME NULL")
+    if 'agent_token' not in domain_cols:
+        statements.append("ALTER TABLE domains ADD COLUMN agent_token VARCHAR(64) NULL UNIQUE")
+    if 'agent_last_seen' not in domain_cols:
+        statements.append("ALTER TABLE domains ADD COLUMN agent_last_seen DATETIME NULL")
+    if 'category' not in columns('rules'):
+        statements.append("ALTER TABLE rules ADD COLUMN category VARCHAR(20) NOT NULL DEFAULT 'availability'")
     if getattr(domain_cols['nama']['type'], 'length', 255) < 255:
         statements.append("ALTER TABLE domains MODIFY nama VARCHAR(255) NOT NULL")
     statements.append("ALTER TABLE domains MODIFY status VARCHAR(20) NOT NULL DEFAULT 'Normal'")
@@ -964,14 +1192,18 @@ def upgrade_schema():
 
 
 def seed_rules():
-    if Rule.query.count():
-        return
-    for r in rule_engine.DEFAULT_RULES:
-        db.session.add(Rule(code=r['code'], name=r['name'], description=r['description'],
-                            severity=r['severity'], priority=r['priority'],
-                            conditions=json.dumps(r['conditions']), enabled=True))
-    db.session.commit()
-    logging.info("Basis aturan bawaan (R01–R05) dibuat.")
+    """Isi aturan bawaan untuk kategori yang masih kosong."""
+    for category, defaults in (('availability', rule_engine.DEFAULT_RULES),
+                               ('security', rule_engine.DEFAULT_SECURITY_RULES)):
+        if Rule.query.filter_by(category=category).count():
+            continue
+        for r in defaults:
+            if not Rule.query.filter_by(code=r['code']).first():
+                db.session.add(Rule(code=r['code'], name=r['name'], description=r['description'],
+                                    severity=r['severity'], priority=r['priority'], category=category,
+                                    conditions=json.dumps(r['conditions']), enabled=True))
+        db.session.commit()
+        logging.info(f"Aturan bawaan kategori {category} dibuat.")
 
 
 def init_db():
@@ -993,4 +1225,5 @@ if __name__ == '__main__':
         start_scheduler()
         if DEV_MODE:
             print(f"DEV_MODE aktif: tombol Akses Cepat tersedia (user '{DEV_USERNAME}').")
-    app.run(debug=debug)
+    # HOST=0.0.0.0 diperlukan jika log agent berjalan di komputer/server lain
+    app.run(host=os.getenv('HOST', '127.0.0.1'), port=env_int('PORT', 5000), debug=debug)

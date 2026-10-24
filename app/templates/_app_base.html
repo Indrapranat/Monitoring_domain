@@ -3,6 +3,7 @@
   ('Pemantauan', [
     ('dashboard', 'bi-grid-1x2', 'Dashboard', ('dashboard', 'domain_history', 'edit_domain')),
     ('incidents', 'bi-exclamation-octagon', 'Insiden', ('incidents',)),
+    ('security_events', 'bi-shield-exclamation', 'Keamanan', ('security_events',)),
     ('reports', 'bi-file-earmark-bar-graph', 'Laporan', ('reports',)),
   ]),
   ('Pengaturan', [
@@ -26,8 +27,9 @@
          class="tw-flex tw-items-center tw-gap-3 tw-rounded-lg tw-px-3 tw-py-2 tw-text-sm tw-font-medium tw-no-underline tw-transition
                 {{ 'tw-bg-white/10 tw-text-white' if active else 'tw-text-slate-400 hover:tw-bg-white/5 hover:tw-text-white' }}">
         <i class="bi {{ icon }} tw-text-base"></i>{{ label }}
-        {% if endpoint == 'incidents' and open_incident_count %}
-        <span class="tw-ml-auto tw-rounded-full tw-bg-rose-500 tw-px-2 tw-text-xs tw-font-bold tw-text-white">{{ open_incident_count }}</span>
+        {% set badge = open_incident_count if endpoint == 'incidents' else (security_event_count if endpoint == 'security_events' else 0) %}
+        {% if badge %}
+        <span class="tw-ml-auto tw-rounded-full tw-bg-rose-500 tw-px-2 tw-text-xs tw-font-bold tw-text-white">{{ badge }}</span>
         {% endif %}
       </a>
     </li>

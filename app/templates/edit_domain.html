@@ -8,19 +8,20 @@
     <i class="bi bi-chevron-right tw-mx-1 tw-text-xs"></i> <span class="tw-text-slate-900">Edit Domain</span>
   </nav>
 {% endblock %}
-{% block page_title %}Edit Domain{% endblock %}
+{% block page_title %}<span class="tw-break-all">{{ domain.nama | host }}</span>{% endblock %}
 {% block page_subtitle %}Status saat ini: {{ status_badge(domain.status) }}{% endblock %}
 
 {% block content %}
-<div class="row">
-  <div class="col-lg-7 col-xl-6">
+<div class="row g-4">
+  <div class="col-xl-5">
     <form method="POST" class="needs-validation tw-rounded-2xl tw-border tw-border-slate-200 tw-bg-white tw-p-6" novalidate>
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <h2 class="tw-mb-4 tw-text-base tw-font-semibold tw-text-slate-900">URL domain</h2>
       <div class="mb-4">
-        <label for="domain" class="form-label tw-text-sm tw-font-semibold tw-text-slate-900">URL Domain</label>
+        <label for="domain" class="form-label tw-text-sm tw-font-semibold tw-text-slate-900">URL</label>
         <div class="input-group">
           <span class="input-group-text tw-bg-slate-50"><i class="bi bi-globe2"></i></span>
-          <input type="text" class="form-control" id="domain" name="domain" value="{{ domain.nama }}" required autofocus>
+          <input type="text" class="form-control" id="domain" name="domain" value="{{ domain.nama }}" required>
           <div class="invalid-feedback">URL domain wajib diisi.</div>
         </div>
         <div class="form-text">Setelah disimpan, domain langsung dicek ulang.</div>
@@ -31,6 +32,58 @@
       </div>
     </form>
   </div>
+
+  <!-- Log agent untuk deteksi serangan -->
+  <div class="col-xl-7" id="agent">
+    <div class="tw-rounded-2xl tw-border tw-border-slate-200 tw-bg-white tw-p-6">
+      <div class="tw-flex tw-flex-wrap tw-items-start tw-justify-between tw-gap-3">
+        <div>
+          <h2 class="tw-m-0 tw-text-base tw-font-semibold tw-text-slate-900"><i class="bi bi-shield-check me-1 tw-text-brand-600"></i>Log agent (deteksi serangan)</h2>
+          <p class="tw-m-0 tw-mt-1 tw-text-sm tw-text-slate-500">Agent dipasang di server website ini untuk mengirim access log. Sistem lalu mendeteksi brute force, flood request, dan SQL injection.</p>
+        </div>
+        {% if domain.agent_token %}
+          {% set online = domain.agent_last_seen and (now() - domain.agent_last_seen).total_seconds() < 120 %}
+          <span class="tw-inline-flex tw-items-center tw-gap-1.5 tw-rounded-full tw-px-2.5 tw-py-1 tw-text-xs tw-font-semibold {{ 'tw-bg-emerald-50 tw-text-emerald-700' if online else 'tw-bg-slate-100 tw-text-slate-600' }}">
+            <span class="tw-w-1.5 tw-h-1.5 tw-rounded-full {{ 'tw-bg-emerald-500' if online else 'tw-bg-slate-400' }}"></span>
+            {{ 'Terhubung' if online else ('Terakhir ' ~ domain.agent_last_seen.strftime('%d/%m %H:%M') if domain.agent_last_seen else 'Menunggu agent') }}
+          </span>
+        {% endif %}
+      </div>
+
+      {% if domain.agent_token %}
+      {% set server = request.host_url.rstrip('/') %}
+      <ol class="tw-mt-5 tw-mb-0 tw-space-y-4 tw-pl-5 tw-text-sm">
+        <li>Salin folder <code>agent/</code> (berisi <code>log_agent.py</code>) ke server website. Hanya butuh Python 3.8+.</li>
+        <li>
+          Jalankan perintah ini di server tersebut (sesuaikan path log):
+          <div class="tw-relative tw-mt-2">
+            <pre class="tw-m-0 tw-whitespace-pre-wrap tw-break-all tw-rounded-xl tw-bg-slate-900 tw-p-4 tw-pr-14 tw-text-xs tw-leading-relaxed tw-text-slate-100"><code id="agent-cmd">python agent/log_agent.py --server {{ server }} --token {{ domain.agent_token }} --log C:\xampp\apache\logs\access.log</code></pre>
+            <button type="button" class="btn btn-sm btn-light tw-absolute tw-right-2 tw-top-2" data-copy="agent-cmd" aria-label="Salin perintah"><i class="bi bi-clipboard"></i></button>
+          </div>
+          <div class="form-text">Nginx/Linux: <code>--log /var/log/nginx/access.log</code>. Jika agent di komputer lain, jalankan aplikasi dengan <code>HOST=0.0.0.0</code> dan pakai IP komputer ini pada <code>--server</code>.</div>
+        </li>
+        <li>Status di kanan atas menjadi <strong>Terhubung</strong> setelah log pertama diterima.</li>
+      </ol>
+      <div class="tw-mt-5 tw-flex tw-flex-wrap tw-gap-2 tw-border-t tw-border-slate-100 tw-pt-5">
+        <form method="POST" action="{{ url_for('agent_token', id=domain.id) }}" data-confirm="Buat token baru? Agent yang sedang berjalan harus diperbarui dengan token baru.">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-light btn-sm"><i class="bi bi-arrow-repeat me-1"></i>Buat ulang token</button>
+        </form>
+        <form method="POST" action="{{ url_for('agent_token', id=domain.id) }}" data-confirm="Cabut token? Agent tidak bisa mengirim log lagi.">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="action" value="revoke">
+          <button class="btn btn-light btn-sm tw-text-rose-600"><i class="bi bi-x-circle me-1"></i>Cabut token</button>
+        </form>
+      </div>
+      {% else %}
+      <form method="POST" action="{{ url_for('agent_token', id=domain.id) }}" class="tw-mt-5">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-primary tw-font-semibold"><i class="bi bi-key me-1"></i>Aktifkan log agent</button>
+        <p class="tw-m-0 tw-mt-2 tw-text-xs tw-text-slate-500">Membuat token rahasia untuk domain ini. Perintah pemasangan akan ditampilkan.</p>
+      </form>
+      {% endif %}
+    </div>
+  </div>
 </div>
 {% endblock %}
 
@@ -39,5 +92,10 @@
   document.querySelector('form.needs-validation').addEventListener('submit', e => {
     if (!e.target.checkValidity()) { e.preventDefault(); e.target.classList.add('was-validated'); }
   });
+  document.querySelectorAll('[data-copy]').forEach(btn => btn.addEventListener('click', async () => {
+    await navigator.clipboard.writeText(document.getElementById(btn.dataset.copy).textContent);
+    btn.innerHTML = '<i class="bi bi-check2"></i>';
+    setTimeout(() => (btn.innerHTML = '<i class="bi bi-clipboard"></i>'), 1500);
+  }));
 </script>
 {% endblock %}

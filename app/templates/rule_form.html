@@ -25,7 +25,13 @@
           <label class="form-label tw-text-sm tw-font-semibold" for="name">Nama aturan</label>
           <input class="form-control" id="name" name="name" maxlength="100" required value="{{ rule.name or '' }}" placeholder="mis. Respons sangat lambat">
         </div>
-        <div class="col-12">
+        <div class="col-sm-5">
+          <label class="form-label tw-text-sm tw-font-semibold" for="category">Kategori</label>
+          <select class="form-select" id="category" name="category">
+            {% for key, label in categories.items() %}<option value="{{ key }}" {{ 'selected' if rule.category == key }}>{{ label }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="col-sm-7">
           <label class="form-label tw-text-sm tw-font-semibold" for="description">Keterangan <span class="tw-font-normal tw-text-slate-400">(opsional)</span></label>
           <input class="form-control" id="description" name="description" maxlength="255" value="{{ rule.description or '' }}">
         </div>
@@ -43,7 +49,11 @@
         <div class="col">
           <select class="form-select form-select-sm" name="metric" aria-label="Metrik kondisi {{ i + 1 }}">
             <option value="">{{ '— pilih metrik —' if i == 0 else '— (kosong) —' }}</option>
-            {% for key, label in metrics.items() %}<option value="{{ key }}" {{ 'selected' if c.get('metric') == key }}>{{ label }}</option>{% endfor %}
+            {% for cat, cat_label in categories.items() %}
+            <optgroup label="{{ cat_label }}" data-category="{{ cat }}">
+              {% for key, label in metrics.items() if metric_category[key] == cat %}<option value="{{ key }}" {{ 'selected' if c.get('metric') == key }}>{{ label }}</option>{% endfor %}
+            </optgroup>
+            {% endfor %}
           </select>
         </div>
         <div class="col-3">
@@ -84,4 +94,20 @@
     </div>
   </div>
 </form>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // Tampilkan hanya metrik milik kategori yang dipilih
+  const category = document.getElementById('category');
+  function syncMetrics() {
+    document.querySelectorAll('optgroup[data-category]').forEach(g => {
+      const show = g.dataset.category === category.value;
+      g.hidden = !show;
+      g.querySelectorAll('option').forEach(o => { o.disabled = !show; if (!show && o.selected) o.selected = false; });
+    });
+  }
+  category.addEventListener('change', syncMetrics);
+  syncMetrics();
+</script>
 {% endblock %}

@@ -33,7 +33,7 @@
     ('Total pengecekan', '{:,}'.format(summary.checks).replace(',', '.'), 'semua domain'),
     ('Rata-rata uptime', (summary.uptime ~ '%') if summary.uptime is not none else '—', 'cek non-Critical / total'),
     ('Rata-rata respons', rt(summary.avg_rt), 'cek yang berhasil'),
-    ('Insiden', summary.incidents, 'terkonfirmasi dalam periode'),
+    ('Insiden', summary.incidents, 'gangguan · ' ~ summary.attacks ~ ' indikasi serangan'),
   ] %}
   {% for label, value, hint in tiles %}
   <div class="col-6 col-xl-3">
@@ -56,6 +56,7 @@
           <th>Uptime</th><th class="tw-text-end">Rata² respons</th><th class="tw-text-end">Maks</th>
           <th class="tw-text-end">Insiden</th><th class="tw-text-end">Downtime</th>
           <th class="tw-text-end" title="Rata-rata selisih waktu gagal pertama → notifikasi Telegram">Latensi notif.</th>
+          <th class="tw-text-end" title="Jumlah indikasi serangan dari log agent">Serangan</th>
         </tr>
       </thead>
       <tbody class="tw-tabular-nums">
@@ -73,9 +74,10 @@
           <td class="tw-text-end">{{ r.incidents }}</td>
           <td class="tw-text-end tw-whitespace-nowrap">{{ r.downtime | duration if r.downtime.total_seconds() else '—' }}</td>
           <td class="tw-text-end tw-whitespace-nowrap">{{ (r.avg_latency ~ ' dtk') if r.avg_latency is not none else '—' }}</td>
+          <td class="tw-text-end {{ 'tw-font-semibold tw-text-rose-700' if r.attacks }}">{{ r.attacks }}</td>
         </tr>
         {% else %}
-        <tr><td colspan="12" class="tw-p-8 tw-text-center tw-text-slate-500">Belum ada domain.</td></tr>
+        <tr><td colspan="13" class="tw-p-8 tw-text-center tw-text-slate-500">Belum ada domain.</td></tr>
         {% endfor %}
       </tbody>
     </table>

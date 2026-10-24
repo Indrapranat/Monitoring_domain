@@ -16,3 +16,7 @@ __pycache__/
 
 # Backup database
 backups/
+
+# State log agent
+*agent-state.json
+agent_state.json
