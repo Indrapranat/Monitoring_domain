@@ -1,45 +1,41 @@
 @echo off
 setlocal
 REM ============================================================
-REM  Jalankan Aplikasi Monitoring Domain (mode pengembangan)
-REM  Klik dua kali file ini, atau ketik: run.bat
+REM  Monitoring Domain - klik dua kali untuk menyiapkan & menjalankan.
+REM  Pertama kali: membuat venv, memasang dependensi, menyiapkan database.
+REM  Opsi: run.bat --reinstall | --sqlite | --setup-only | --no-browser
 REM ============================================================
 cd /d "%~dp0"
-if "%XAMPP_DIR%"=="" set XAMPP_DIR=C:\xampp
-set MYSQLADMIN="%XAMPP_DIR%\mysql\bin\mysqladmin.exe"
+title Monitoring Domain
 
-REM --- 1. File .env -------------------------------------------
-if not exist ".env" (
-    echo [*] .env belum ada, menyalin dari .env.example ...
-    copy ".env.example" ".env" >nul
+REM --- Cari Python 3.9+ yang benar-benar bisa dijalankan (lewati alias Microsoft Store) ---
+set "PYEXE="
+for %%P in ("py -3" "python" "python3") do (
+    if not defined PYEXE (
+        %%~P -c "import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)" >nul 2>&1 && set "PYEXE=%%~P"
+    )
 )
+if defined PYEXE goto run
 
-REM --- 2. MySQL XAMPP ----------------------------------------
-%MYSQLADMIN% -uroot ping >nul 2>&1
-if not errorlevel 1 goto mysql_ok
-echo [*] Menyalakan MySQL XAMPP ...
-start "MySQL XAMPP" /min "%XAMPP_DIR%\mysql_start.bat"
-for /l %%i in (1,1,30) do (
-    timeout /t 1 /nobreak >nul
-    %MYSQLADMIN% -uroot ping >nul 2>&1 && goto mysql_ok
-)
-echo [!] MySQL gagal menyala dalam 30 detik. Coba nyalakan lewat XAMPP Control Panel.
+echo.
+echo  Python 3.9 atau lebih baru tidak ditemukan di komputer ini.
+where winget >nul 2>&1
+if errorlevel 1 goto manual
+choice /m " Pasang Python 3.12 otomatis sekarang (lewat winget)"
+if errorlevel 2 goto manual
+winget install -e --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements
+echo.
+echo  Python terpasang. TUTUP jendela ini, lalu klik dua kali run.bat lagi.
+pause
+exit /b 0
+
+:manual
+echo.
+echo  Unduh Python dari https://www.python.org/downloads/
+echo  Saat memasang, centang "Add python.exe to PATH". Lalu jalankan run.bat lagi.
 pause
 exit /b 1
-:mysql_ok
-echo [OK] MySQL berjalan.
 
-REM --- 3. Virtual environment Python -------------------------
-if not exist "env\Scripts\python.exe" (
-    echo [*] Membuat virtual environment ...
-    python -m venv env || (echo [!] Python tidak ditemukan di PATH. & pause & exit /b 1)
-    env\Scripts\python.exe -m pip install -r requirements.txt || (pause & exit /b 1)
-)
-
-REM --- 4. Buka browser setelah server siap -------------------
-start "" cmd /c "timeout /t 4 /nobreak >nul & start http://127.0.0.1:5000/"
-
-REM --- 5. Jalankan aplikasi (database + tabel dibuat otomatis)
-echo [*] Menjalankan aplikasi di http://127.0.0.1:5000/  (Ctrl+C untuk berhenti)
-env\Scripts\python.exe app\app.py
-pause
+:run
+%PYEXE% scripts\bootstrap.py %*
+if errorlevel 1 pause

@@ -1,0 +1,75 @@
+# Monitoring Domain
+
+Sistem monitoring multi-domain untuk deteksi gangguan website dengan Rule-Based System
+(Python/Flask, MySQL/SQLite, notifikasi Telegram).
+
+## Menjalankan (Windows)
+
+1. **Ekstrak** zip ke folder mana saja, misalnya `C:\xampp\htdocs\monitoring_domain`.
+   Jangan menjalankan langsung dari dalam zip.
+2. Klik dua kali **`run.bat`**.
+3. Browser terbuka otomatis. Klik tombol kuning **Akses Cepat** untuk masuk ke dashboard.
+
+Jendela hitam yang muncul adalah servernya. Biarkan terbuka; tutup untuk menghentikan aplikasi.
+
+Saat pertama kali dijalankan, `run.bat` akan (butuh internet, ±1–3 menit):
+
+- mencari Python 3.9+ (jika tidak ada, menawarkan pemasangan Python 3.12 lewat winget);
+- membuat virtual environment `env/` dan memasang dependensi. Versi yang sudah teruji
+  dipasang lebih dulu; jika tidak cocok dengan Python di laptop ini (misalnya Python lebih
+  baru), otomatis dipasang versi terbaru yang kompatibel;
+- membuat file `.env` dengan kunci rahasia baru;
+- menyiapkan database (lihat di bawah).
+
+Selanjutnya `run.bat` langsung menjalankan aplikasi. Jika `env/` rusak atau Python
+diganti, venv dibuat ulang otomatis.
+
+macOS/Linux: `chmod +x run.sh && ./run.sh`.
+
+## Database
+
+| Kondisi di laptop | Yang terjadi |
+|---|---|
+| Ada XAMPP (MySQL) | MySQL dinyalakan bila perlu. Jika database `monitoring_domain` belum ada, dibuat dan diisi dari `database/monitoring_domain.sql` |
+| Database `monitoring_domain` sudah ada | Dipakai apa adanya (tidak ditimpa) |
+| Tidak ada MySQL / gagal login | Otomatis memakai `database/monitoring_domain.sqlite` (data yang sama, tanpa XAMPP) |
+
+Pilihan yang terpakai disimpan di `DATABASE_URL` dalam `.env`.
+
+## Telegram
+
+Notifikasi nonaktif sampai `TELEGRAM_TOKEN` dan `TELEGRAM_CHAT_ID` di `.env` diisi
+(token dari @BotFather), lalu aplikasi dijalankan ulang. Uji lewat menu user → *Kirim pesan uji*.
+
+## Opsi run.bat
+
+| Perintah | Kegunaan |
+|---|---|
+| `run.bat --reinstall` | Pasang ulang semua dependensi |
+| `run.bat --sqlite` | Paksa memakai SQLite |
+| `run.bat --setup-only` | Siapkan saja tanpa menjalankan |
+| `run.bat --no-browser` | Jangan buka browser otomatis |
+
+## Masalah umum
+
+| Gejala | Solusi |
+|---|---|
+| "Python tidak ditemukan" padahal sudah dipasang | Tutup jendela, buka lagi `run.bat` (PATH baru terbaca setelah jendela baru) |
+| Dependensi gagal dipasang | Periksa internet, lalu `run.bat --reinstall` |
+| Port 5000 dipakai aplikasi lain | Otomatis pindah ke 5001, 5002, dst. (lihat alamat di jendela hitam) |
+| Ingin memakai MySQL padahal sedang SQLite | Nyalakan XAMPP, ubah `DATABASE_URL=mysql+pymysql://root:@localhost/monitoring_domain` di `.env` |
+| Tombol Akses Cepat tidak ada | Pastikan `DEV_MODE=true` di `.env` |
+
+## Struktur
+
+| Folder | Isi |
+|---|---|
+| `app/` | Aplikasi Flask (`app.py`), rule engine (`rules.py`), analisis log (`security.py`), template |
+| `agent/` | Log agent untuk deteksi serangan (dipasang di server website yang dipantau) |
+| `evaluation/` | Situs uji, skrip evaluasi, Black Box Testing, kuesioner SUS, hasil evaluasi |
+| `tests/` | Test otomatis: `env\Scripts\python.exe -m unittest discover -s tests -v` |
+| `database/` | Dump MySQL dan salinan SQLite |
+| `scripts/` | `bootstrap.py` (dipanggil run.bat), `make_release.py` (membuat zip ini) |
+
+Mode pengembangan (`DEV_MODE=true`) menampilkan tombol Akses Cepat tanpa password.
+Matikan (`DEV_MODE=false`) sebelum dipakai di server sungguhan.

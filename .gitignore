@@ -20,3 +20,7 @@ backups/
 # State log agent
 *agent-state.json
 agent_state.json
+
+# Paket rilis & database hasil make_release.py
+dist/
+database/

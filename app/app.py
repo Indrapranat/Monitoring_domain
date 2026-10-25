@@ -70,10 +70,13 @@ if not secret_key:
     logging.warning("SECRET_KEY kosong: memakai kunci acak sementara (sesi hilang saat restart).")
 app.secret_key = secret_key
 
-# Konfigurasi database MySQL
-app.config['SQLALCHEMY_DATABASE_URI'] = os.getenv(
-    'DATABASE_URL', 'mysql+pymysql://root:@localhost/monitoring_domain'
-)
+# Konfigurasi database: MySQL (bawaan) atau SQLite. Path SQLite relatif dihitung dari
+# folder project, agar tetap jalan meskipun folder project dipindah.
+database_url = os.getenv('DATABASE_URL', 'mysql+pymysql://root:@localhost/monitoring_domain')
+if database_url.startswith('sqlite:///') and not os.path.isabs(database_url[len('sqlite:///'):]):
+    project_root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+    database_url = 'sqlite:///' + os.path.join(project_root, database_url[len('sqlite:///'):]).replace('\\', '/')
+app.config['SQLALCHEMY_DATABASE_URI'] = database_url
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {'pool_pre_ping': True}
 app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(days=7)
