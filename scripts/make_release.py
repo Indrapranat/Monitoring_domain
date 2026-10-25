@@ -7,13 +7,18 @@ Langkah:
   2. Salin data yang sama ke database/monitoring_domain.sqlite (cadangan jika tidak ada XAMPP)
   3. Zip: file yang dilacak git (isi terbaru di disk) + database/ + proposal.docx + .git
      TIDAK ikut: env/ (venv khusus laptop ini), .env (token & rahasia), log, backups/, dist/.
+     Dengan --with-telegram: ikut .env berisi token & chat ID Telegram (SECRET_KEY tetap baru).
 Hasil: dist/monitoring_domain_<tanggal>.zip
 """
+import argparse
 import os
+import secrets
 import subprocess
 import sys
 import zipfile
 from datetime import datetime
+
+from dotenv import dotenv_values
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 sys.path.insert(0, os.path.join(ROOT, 'app'))
@@ -89,7 +94,32 @@ def release_files():
                   if f != '.env' and not f.startswith(blocked_dirs) and not f.endswith('.log'))
 
 
+def release_env():
+    """Isi .env untuk paket: Telegram dari .env lokal, SECRET_KEY baru, sisanya dari .env.example."""
+    local = dotenv_values(os.path.join(ROOT, '.env'))
+    values = {
+        'TELEGRAM_TOKEN': local.get('TELEGRAM_TOKEN') or '',
+        'TELEGRAM_CHAT_ID': local.get('TELEGRAM_CHAT_ID') or '',
+        'SECRET_KEY': secrets.token_hex(32),
+    }
+    if not values['TELEGRAM_TOKEN'] or not values['TELEGRAM_CHAT_ID']:
+        sys.exit("TELEGRAM_TOKEN / TELEGRAM_CHAT_ID di .env kosong; tidak ada yang bisa disertakan.")
+    lines = []
+    with open(os.path.join(ROOT, '.env.example'), encoding='utf-8') as f:
+        for line in f.read().splitlines():
+            key = line.split('=', 1)[0].strip()
+            lines.append(f"{key}={values[key]}" if key in values and not line.lstrip().startswith('#') else line)
+    return '\n'.join(lines) + '\n'
+
+
 def main():
+    parser = argparse.ArgumentParser(description='Buat zip rilis Monitoring Domain.')
+    parser.add_argument('--with-telegram', action='store_true',
+                        help='Sertakan .env berisi TELEGRAM_TOKEN & TELEGRAM_CHAT_ID dari .env lokal. '
+                             'Zip menjadi rahasia: bagikan hanya ke orang yang berhak atas bot tersebut.')
+    args = parser.parse_args()
+    env_content = release_env() if args.with_telegram else None
+
     os.makedirs(DB_DIR, exist_ok=True)
     url = make_url(monitoring.app.config['SQLALCHEMY_DATABASE_URI'])
     if url.get_backend_name() != 'mysql':
@@ -103,7 +133,11 @@ def main():
     with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for f in files:
             z.write(os.path.join(ROOT, f), os.path.join('monitoring_domain', f))
+        if env_content:
+            z.writestr('monitoring_domain/.env', env_content)
     log(f"Zip -> {os.path.relpath(zip_path, ROOT)} ({len(files)} file, {os.path.getsize(zip_path) // 1024} KB)")
+    if env_content:
+        log("Termasuk .env dengan token Telegram: JANGAN bagikan zip ini ke publik.")
 
 
 if __name__ == '__main__':

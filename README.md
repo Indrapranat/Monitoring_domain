@@ -38,8 +38,10 @@ Pilihan yang terpakai disimpan di `DATABASE_URL` dalam `.env`.
 
 ## Telegram
 
-Notifikasi nonaktif sampai `TELEGRAM_TOKEN` dan `TELEGRAM_CHAT_ID` di `.env` diisi
-(token dari @BotFather), lalu aplikasi dijalankan ulang. Uji lewat menu user → *Kirim pesan uji*.
+Jika zip dibuat dengan `make_release.py --with-telegram`, `.env` sudah berisi token dan
+chat ID sehingga notifikasi langsung aktif. Jika tidak, notifikasi nonaktif sampai
+`TELEGRAM_TOKEN` dan `TELEGRAM_CHAT_ID` di `.env` diisi (token dari @BotFather), lalu
+aplikasi dijalankan ulang. Uji lewat menu user → *Kirim pesan uji*.
 
 ## Opsi run.bat
 
