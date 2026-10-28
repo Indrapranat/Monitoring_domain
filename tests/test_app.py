@@ -176,6 +176,22 @@ class PagesTest(AppTestCase):
         self.assertEqual(d.status, 'Critical')
 
 
+class EditDomainTest(AppTestCase):
+    def test_changing_url_closes_old_incident_silently(self):
+        d = self.add_domain('http://domain-lama.test')
+        for i in range(3):
+            self.run_check(d, DOWN, i)
+        self.assertEqual(Incident.query.filter_by(resolved_at=None).count(), 1)
+        sent_before = len(self.sent)
+        self.login()
+        with mock.patch.object(monitoring, 'probe', return_value=OK):
+            self.client.post(f'/edit-domain/{d.id}', data={'domain': 'https://domain-baru.test'})
+        self.assertEqual(d.nama, 'https://domain-baru.test')
+        self.assertEqual(Incident.query.filter_by(resolved_at=None).count(), 0)
+        self.assertEqual((d.fail_streak, d.status), (0, 'Normal'))
+        self.assertEqual(len(self.sent), sent_before)  # tidak ada notifikasi "PULIH" palsu
+
+
 class LiveMonitorTest(AppTestCase):
     def test_login_lands_on_live_monitor(self):
         resp = self.client.post('/dev-login')

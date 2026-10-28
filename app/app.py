@@ -1168,6 +1168,10 @@ def edit_domain(id):
 
         if new_url != domain.nama:
             logos.forget_logo(domain.id)  # logo diambil ulang dari URL baru
+            # Target baru: insiden milik URL lama ditutup tanpa notifikasi, hitungan gagal mulai dari nol
+            for old in Incident.query.filter_by(domain_id=domain.id, resolved_at=None):
+                old.resolved_at = datetime.now()
+            domain.fail_streak, domain.bad_since = 0, None
         domain.nama = new_url
         record_check(domain, probe(new_url), load_rules())
         db.session.commit()
