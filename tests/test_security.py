@@ -45,7 +45,8 @@ class ParserTest(unittest.TestCase):
         self.assertFalse(security.is_login_request('POST', '/komentar'))
 
 
-class SqlInjectionSignatureTest(unittest.TestCase):
+class CrsSqlInjectionTest(unittest.TestCase):
+    """Deteksi SQL injection dengan rule resmi OWASP CRS 942."""
     MALICIOUS = [
         "/produk?id=1' OR '1'='1",
         "/produk?id=1%27%20OR%201%3D1--",
@@ -56,6 +57,9 @@ class SqlInjectionSignatureTest(unittest.TestCase):
         "/produk?id=1 or 1=1",
         "/item?id=1%2527%20or%201=1--",
         "/x?id=(select table_name from information_schema.tables)",
+        "/login?user=admin'--",
+        "/produk?id=1;waitfor delay %270:0:5%27--",
+        "/p?id=1 and extractvalue(1,concat(0x7e,version()))",
     ]
     BENIGN = [
         "/produk?id=15",
@@ -65,17 +69,41 @@ class SqlInjectionSignatureTest(unittest.TestCase):
         "/profil?nama=O'Brien",
         "/cari?q=select+laptop+terbaik",
         "/assets/app.js?v=3",
+        "/search?q=rock+and+roll",
+        "/artikel?judul=from+zero+to+hero",
+        "/form?email=budi%40mail.com&tel=08123",
     ]
+
+    def test_official_crs_rules_loaded(self):
+        self.assertEqual(security.CRS['version'], '4.30.0')
+        self.assertEqual(len(security.CRS['rules']), 60)
+        unsupported = {r['id'] for r in security.CRS['rules'] if r.get('unsupported')}
+        self.assertEqual(unsupported, {942100, 942101})  # libinjection
+        self.assertTrue(all('compiled' in r for r in security.CRS['rules'] if r['operator'] == '@rx'))
 
     def test_malicious_detected(self):
         for path in self.MALICIOUS:
             with self.subTest(path):
-                self.assertIsNotNone(security.sqli_signature(path))
+                self.assertTrue(security.crs_sqli_matches(path, level=2))
 
     def test_benign_not_detected(self):
         for path in self.BENIGN:
             with self.subTest(path):
-                self.assertIsNone(security.sqli_signature(path))
+                self.assertEqual(security.crs_sqli_matches(path, level=2), [])
+
+    def test_tautology_needs_pl2_without_libinjection(self):
+        path = "/produk?id=1' OR '1'='1"
+        self.assertEqual(security.crs_sqli_matches(path, level=1), [])
+        self.assertIn(942130, security.crs_sqli_matches(path, level=2))
+
+    def test_chained_rule_942130_compares_both_sides(self):
+        self.assertIn(942130, security.crs_sqli_matches('/p?id=1 or 1=1', level=2))      # tautologi
+        self.assertNotIn(942130, security.crs_sqli_matches('/p?id=1 or 1=2', level=2))   # bukan tautologi
+
+    def test_parse_line_records_crs_ids(self):
+        e = security.parse_line(log_line(path='/p?id=1%20union%20select%20null,version()'))
+        self.assertIn('942190', e['sqli'].split(','))
+        self.assertIsNone(security.parse_line(log_line(path='/p?id=7'))['sqli'])
 
 
 class AgentIngestTest(AppTestCase):
@@ -123,6 +151,11 @@ class AgentIngestTest(AppTestCase):
         events = self.ingest(sqli + flood + benign).get_json()['events']
         found = {(e['ip'], e['rule']) for e in events}
         self.assertEqual(found, {('198.51.100.9', 'S04'), ('198.51.100.20', 'S03')})
+        sqli_event = SecurityEvent.query.filter_by(rule_code='S04').one()
+        self.assertTrue(sqli_event.evidence.startswith('CRS 942'))
+        sqli_messages = [m for m in self.sent if 'S04' in m]
+        self.assertEqual(len(sqli_messages), 1)
+        self.assertIn('Rule: CRS 942', sqli_messages[0])
         self.assertEqual(AccessLog.query.count(), 171)
 
     def test_rule_threshold_is_editable(self):

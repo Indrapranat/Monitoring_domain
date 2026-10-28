@@ -157,7 +157,7 @@ class AccessLog(db.Model):
     status = db.Column(db.Integer, nullable=False)
     user_agent = db.Column(db.String(255))
     is_login = db.Column(db.Boolean, nullable=False, default=False)
-    sqli = db.Column(db.String(40))  # nama signature SQL injection yang cocok
+    sqli = db.Column(db.String(255))  # ID rule OWASP CRS 942 yang cocok, mis. "942190,942360"
 
 
 class SecurityEvent(db.Model):
@@ -170,6 +170,7 @@ class SecurityEvent(db.Model):
     cause = db.Column(db.String(255), nullable=False)
     severity = db.Column(db.String(10), nullable=False)
     hits = db.Column(db.Integer, nullable=False)        # nilai metrik tertinggi saat terdeteksi
+    evidence = db.Column(db.String(255))                 # bukti, mis. "CRS 942190, 942360"
     sample = db.Column(db.String(520))                   # contoh request, mis. "GET /produk?id=1' OR 1=1--"
     first_seen = db.Column(db.DateTime, nullable=False)  # request mencurigakan pertama (waktu log)
     last_seen = db.Column(db.DateTime, nullable=False)
@@ -351,10 +352,22 @@ def security_facts(domain_id, ip, at):
     return facts, first
 
 
+def crs_evidence(domain_id, ip, at):
+    """ID rule OWASP CRS yang terpicu oleh IP ini dalam jendela SQLi, mis. 'CRS 942190, 942360'."""
+    window, condition = SECURITY_WINDOWS['sqli_hits_5m']
+    ids = set()
+    for (matched,) in (db.session.query(AccessLog.sqli)
+                       .filter(AccessLog.domain_id == domain_id, AccessLog.ip == ip,
+                               AccessLog.ts > at - window, AccessLog.ts <= at, condition)):
+        ids.update(matched.split(','))
+    return ('CRS ' + ', '.join(sorted(ids)))[:255] if ids else None
+
+
 def record_security_event(domain, ip, rule, facts, first, at):
     """Simpan kejadian baru (dan kirim Telegram), atau perbarui kejadian yang masih dalam cooldown."""
     metrics = [c['metric'] for c in rule['conditions']]
     hits = max(facts[m] for m in metrics)
+    evidence = crs_evidence(domain.id, ip, at) if 'sqli_hits_5m' in metrics else None
     recent = (SecurityEvent.query
               .filter(SecurityEvent.domain_id == domain.id, SecurityEvent.ip == ip,
                       SecurityEvent.rule_code == rule['code'],
@@ -363,6 +376,9 @@ def record_security_event(domain, ip, rule, facts, first, at):
     if recent:
         recent.last_seen = max(recent.last_seen, at)
         recent.hits = max(recent.hits, hits)
+        if evidence:
+            known = set((recent.evidence or 'CRS ').removeprefix('CRS ').split(', ')) - {''}
+            recent.evidence = ('CRS ' + ', '.join(sorted(known | set(evidence[4:].split(', ')))))[:255]
         return None
 
     sample_query = AccessLog.query.filter_by(domain_id=domain.id, ip=ip)
@@ -373,7 +389,7 @@ def record_security_event(domain, ip, rule, facts, first, at):
 
     event = SecurityEvent(
         domain_id=domain.id, ip=ip, rule_code=rule['code'], cause=f"{rule['code']} {rule['name']}",
-        severity=rule['severity'], hits=hits,
+        severity=rule['severity'], hits=hits, evidence=evidence,
         sample=f"{sample.method} {sample.path}" if sample else None,
         first_seen=min((first[m] for m in metrics if first.get(m)), default=at),
         last_seen=at, detected_at=datetime.now(),
@@ -475,10 +491,21 @@ def format_incident(domain, incident, facts, escalated=False):
             f"Sejak {incident.started_at:%d/%m %H:%M:%S} ({domain.fail_streak}× cek berturut-turut)")
 
 
+def describe_crs_evidence(evidence):
+    """'CRS 942190, 942360' -> 'CRS 942190 (SQL Injection Attack: ...) +1 rule lain'."""
+    if not evidence:
+        return ''
+    ids = evidence.removeprefix('CRS ').split(', ')
+    rule = security.CRS_RULES.get(int(ids[0])) if ids[0].isdigit() else None
+    text = f"CRS {ids[0]}" + (f" ({rule['msg']})" if rule else '')
+    return text + (f" +{len(ids) - 1} rule lain" if len(ids) > 1 else '')
+
+
 def format_security_event(domain, event):
     sample = f"\nContoh: <code>{escape(event.sample[:200])}</code>" if event.sample else ""
+    evidence = f"\nRule: {escape(describe_crs_evidence(event.evidence))}" if event.evidence else ""
     return (f"🛡️ <b>INDIKASI SERANGAN · {event.severity.upper()}</b>\n"
-            f"{escape(event.cause)}\n"
+            f"{escape(event.cause)}{evidence}\n"
             f"Domain: {escape(domain.nama)}\n"
             f"IP: <code>{escape(event.ip)}</code> · {event.hits} request{sample}\n"
             f"Sejak {event.first_seen:%d/%m %H:%M:%S}")
@@ -1153,13 +1180,24 @@ def ensure_database():
 
 def upgrade_schema():
     """Tambahkan kolom/indeks baru ke tabel lama (db.create_all tidak mengubah tabel yang sudah ada)."""
-    if db.engine.dialect.name != 'mysql':
-        return
     inspector = db.inspect(db.engine)
     statements = []
 
     def columns(table):
         return {c['name']: c for c in inspector.get_columns(table)}
+
+    # Kolom baru sejak iterasi 6 (berlaku untuk MySQL dan SQLite)
+    if 'evidence' not in columns('security_events'):
+        statements.append("ALTER TABLE security_events ADD COLUMN evidence VARCHAR(255) NULL")
+
+    if db.engine.dialect.name != 'mysql':
+        for sql in statements:
+            db.session.execute(text(sql))
+        db.session.commit()
+        return
+
+    if getattr(columns('access_logs')['sqli']['type'], 'length', 255) < 255:
+        statements.append("ALTER TABLE access_logs MODIFY sqli VARCHAR(255) NULL")
 
     history_cols = columns('domain_history')
     for name, ddl in [('response_time_ms', 'INT NULL'), ('error_type', 'VARCHAR(20) NULL'),
