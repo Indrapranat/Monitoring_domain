@@ -267,42 +267,42 @@ def recommend(case, priority, ctx):
             'P1': f"Blokir IP {ip} di firewall/WAF sekarang dan periksa parameter {params} di {target}"
                   + (" — server membalas error 5xx, query kemungkinan sampai ke database." if case.get('server_error_ratio') else "."),
             'P2': f"Periksa parameter {params} di {target} (pastikan memakai prepared statement) dan pantau IP {ip}.",
-            'P3': f"Kemungkinan false positive ({int(case.get('crs_rules') or 0)} rule CRS, respons normal). Cukup pantau IP {ip}.",
+            'P3': f"Dinilai belum mendesak ({int(case.get('crs_rules') or 0)} rule CRS; kemungkinan false positive bila respons normal). Pantau IP {ip}.",
         },
         'brute_force': {
             'P1': f"Blokir sementara IP {ip}, aktifkan batas percobaan/CAPTCHA di {target}, dan cek akun yang ditargetkan.",
             'P2': f"Pantau percobaan login dari {ip}; pertimbangkan rate limit di {target}.",
-            'P3': f"Percobaan login dari {ip} masih sedikit. Pantau saja.",
+            'P3': f"Dinilai belum mendesak ({int(case.get('hits') or 0)} percobaan login dari {ip}). Pantau saja.",
         },
         'flood': {
             'P1': f"Batasi atau blokir IP {ip} sekarang (rate limit di web server/CDN); layanan {domain} mulai terganggu.",
             'P2': f"Pertimbangkan rate limit untuk IP {ip}; lalu lintasnya jauh di atas wajar.",
-            'P3': f"Lonjakan request dari {ip} singkat. Pantau saja.",
+            'P3': f"Dinilai belum mendesak ({int(case.get('hits') or 0)} request dari {ip}). Pantau saja.",
         },
         'access_denied': {
             'P1': f"Blokir IP {ip}; aksesnya terus ditolak (indikasi pemindaian).",
             'P2': f"Periksa URL yang dicoba IP {ip}; kemungkinan pemindaian direktori/akses ilegal.",
-            'P3': f"Akses ditolak berulang dari {ip} masih wajar. Pantau saja.",
+            'P3': f"Dinilai belum mendesak (akses ditolak berulang dari {ip}). Pantau saja.",
         },
         'down': {
             'P1': f"Periksa server/hosting {domain} sekarang: tidak dapat diakses selama {dur}.",
             'P2': f"Pastikan layanan web {domain} berjalan (gangguan baru {dur}).",
-            'P3': f"Gangguan akses {domain} singkat. Pantau saja.",
+            'P3': f"Dinilai belum mendesak; {domain} tidak dapat diakses selama {dur}. Pantau.",
         },
         'server_error': {
             'P1': f"Periksa log aplikasi/web server {domain} sekarang: error 5xx selama {dur}.",
             'P2': f"Periksa log error {domain}; server membalas 5xx selama {dur}.",
-            'P3': f"Error 5xx {domain} singkat. Pantau saja.",
+            'P3': f"Dinilai belum mendesak; error 5xx {domain} selama {dur}. Pantau.",
         },
         'client_error': {
             'P1': f"Halaman utama {domain} membalas 4xx selama {dur}; periksa konfigurasi/URL sekarang.",
             'P2': f"Periksa apakah URL {domain} berubah atau akses diblokir (4xx selama {dur}).",
-            'P3': f"Respons 4xx {domain} singkat. Pantau saja.",
+            'P3': f"Dinilai belum mendesak; respons 4xx {domain} selama {dur}. Pantau.",
         },
         'slow': {
             'P1': f"Periksa beban server {domain} sekarang; respons lambat selama {dur}.",
             'P2': f"Periksa beban server/database {domain}; respons lambat selama {dur}.",
-            'P3': f"Respons {domain} sempat lambat. Pantau saja.",
+            'P3': f"Dinilai belum mendesak; {domain} lambat selama {dur}. Pantau.",
         },
     }
     return texts.get(kind, {}).get(priority, PRIORITIES[priority])[:255]

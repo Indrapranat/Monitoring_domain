@@ -175,5 +175,33 @@ class PagesTest(AppTestCase):
         self.assertEqual(d.status, 'Critical')
 
 
+class LiveMonitorTest(AppTestCase):
+    def test_login_lands_on_live_monitor(self):
+        resp = self.client.post('/dev-login')
+        self.assertTrue(resp.headers['Location'].endswith('/live'))
+        self.assertIn('Monitor Langsung', self.client.get('/live').get_data(as_text=True))
+
+    def test_api_live_payload(self):
+        d = self.add_domain()
+        for i, f in enumerate([OK, SLOW, DOWN, DOWN, DOWN]):
+            self.run_check(d, f, i)
+        self.login()
+        data = self.client.get('/api/live').get_json()
+        card = data['domains'][0]
+        self.assertEqual((card['name'], card['status'], card['http']), ('contoh.test', 'Critical', 'Timeout'))
+        self.assertEqual([h['status'] for h in card['history']], ['Normal', 'Warning', 'Critical', 'Critical', 'Critical'])
+        self.assertEqual(card['incident']['priority'], 'P2')
+        self.assertTrue(card['incident']['recommendation'])
+        self.assertEqual(data['interval'], monitoring.CHECK_INTERVAL_SECONDS)
+
+    def test_check_single_domain_now(self):
+        d = self.add_domain()
+        self.login()
+        with mock.patch.object(monitoring, 'probe', return_value=OK):
+            body = self.client.post(f'/domains/{d.id}/check').get_json()
+        self.assertEqual((body['status'], body['http'], body['response_ms']), ('Normal', '200', 300))
+        self.assertEqual(DomainHistory.query.count(), 1)
+
+
 if __name__ == '__main__':
     unittest.main()

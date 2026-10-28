@@ -1,7 +1,8 @@
 {# Layout halaman setelah login: sidebar + topbar. Gaya mengikuti landing page. #}
 {% set nav = [
   ('Pemantauan', [
-    ('dashboard', 'bi-grid-1x2', 'Dashboard', ('dashboard', 'domain_history', 'edit_domain')),
+    ('live', 'bi-broadcast', 'Monitor Langsung', ('live',)),
+    ('dashboard', 'bi-grid-1x2', 'Ringkasan', ('dashboard', 'domain_history', 'edit_domain')),
     ('incidents', 'bi-exclamation-octagon', 'Insiden', ('incidents',)),
     ('security_events', 'bi-shield-exclamation', 'Keamanan', ('security_events',)),
     ('reports', 'bi-file-earmark-bar-graph', 'Laporan', ('reports',)),

@@ -846,7 +846,7 @@ def landing():
 @app.route('/login', methods=['GET', 'POST'])
 def login():
     if 'username' in session:
-        return redirect(url_for('dashboard'))
+        return redirect(url_for('live'))
 
     if request.method == 'POST':
         ip = request.remote_addr
@@ -865,7 +865,7 @@ def login():
             session['username'] = user.username
             session.permanent = bool(request.form.get('remember'))  # "Ingat saya" = sesi 7 hari
             flash("Login berhasil!", "success")
-            return redirect(url_for('dashboard'))
+            return redirect(url_for('live'))
 
         login_failures[ip].append(datetime.now())
         logging.warning(f"Login gagal untuk '{username}' dari {ip} ({len(login_failures[ip])}x)")
@@ -896,7 +896,7 @@ def dev_login():
     session['user_id'] = user.id
     session['username'] = user.username
     flash("Masuk lewat Akses Cepat (mode pengembangan).", "success")
-    return redirect(url_for('dashboard'))
+    return redirect(url_for('live'))
 
 
 @app.route('/logout')
@@ -976,8 +976,81 @@ def dashboard():
 @login_required
 def check_now():
     threading.Thread(target=check_all_domains, daemon=True).start()
+    if request.headers.get('X-Requested-With') == 'fetch':  # dipanggil dari halaman Monitor Langsung
+        return jsonify(started=True)
     flash("Pengecekan semua domain dimulai. Hasil muncul dalam beberapa detik.", "success")
     return redirect(url_for('dashboard'))
+
+
+# ============================================================
+# Monitor langsung (kartu per domain, diperbarui otomatis)
+# ============================================================
+LIVE_HISTORY = 30  # jumlah pengecekan terakhir di grafik mini
+
+
+@app.route('/live')
+@login_required
+def live():
+    return render_template('live.html', history_size=LIVE_HISTORY)
+
+
+def seconds_until_next_check():
+    job = scheduler.get_job('check_domains')
+    next_run = getattr(job, 'next_run_time', None) if job else None
+    if not next_run:
+        return None
+    return max(0, int((next_run - datetime.now(next_run.tzinfo)).total_seconds()))
+
+
+@app.route('/api/live')
+@login_required
+def api_live():
+    """Data kartu Monitor Langsung: kondisi terkini, 30 cek terakhir, dan insiden terbuka per domain."""
+    now = datetime.now()
+    latest, uptime, avg_rt = domain_overview()
+    open_incidents = {i.domain_id: i for i in Incident.query.filter_by(resolved_at=None)}
+    domains = []
+    for d in Domain.query.order_by(Domain.nomor):
+        history = (DomainHistory.query.filter_by(domain_id=d.id)
+                   .order_by(DomainHistory.id.desc()).limit(LIVE_HISTORY).all())[::-1]
+        last = latest.get(d.id)
+        incident = open_incidents.get(d.id)
+        domains.append({
+            'id': d.id, 'name': display_host(d.nama), 'url': d.nama, 'status': d.status,
+            'http': last.http_status if last else None,
+            'response_ms': last.response_time_ms if last else None,
+            'rule': last.rule_code if last else None,
+            'checked_ago': int((now - last.timestamp).total_seconds()) if last else None,
+            'checked_at': last.timestamp.strftime('%H:%M:%S') if last else None,
+            'uptime': uptime.get(d.id), 'avg_ms': avg_rt.get(d.id),
+            'history': [{'t': h.timestamp.strftime('%d/%m %H:%M:%S'), 'status': h.status,
+                         'ms': h.response_time_ms, 'http': h.http_status} for h in history],
+            'incident': {
+                'priority': incident.priority, 'priority_label': priority_engine.PRIORITIES.get(incident.priority),
+                'priority_source': incident.priority_source,
+                'cause': incident.cause, 'recommendation': incident.recommendation,
+                'since': incident.started_at.strftime('%d/%m %H:%M'), 'duration': format_duration(incident.duration),
+            } if incident else None,
+            'history_url': url_for('domain_history', id=d.id),
+        })
+    return jsonify(domains=domains, interval=CHECK_INTERVAL_SECONDS, next_check_in=seconds_until_next_check(),
+                   server_time=now.strftime('%H:%M:%S'))
+
+
+@app.route('/domains/<int:id>/check', methods=['POST'])
+@login_required
+def check_domain(id):
+    """Cek satu domain sekarang juga (tombol di kartu Monitor Langsung)."""
+    domain = db.get_or_404(Domain, id)
+    if not check_lock.acquire(timeout=REQUEST_TIMEOUT_SECONDS + 5):
+        return jsonify(error='Pengecekan terjadwal sedang berjalan, coba lagi sebentar.'), 409
+    try:
+        facts = probe(domain.nama)
+        severity = record_check(domain, facts, load_rules())
+        db.session.commit()
+    finally:
+        check_lock.release()
+    return jsonify(status=severity, http=http_label(facts), response_ms=facts['response_time_ms'])
 
 
 @app.route('/api/domain-status')
