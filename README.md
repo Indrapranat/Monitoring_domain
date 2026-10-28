@@ -52,6 +52,8 @@ aplikasi dijalankan ulang. Uji lewat menu user → *Kirim pesan uji*.
 | `run.bat --setup-only` | Siapkan saja tanpa menjalankan |
 | `run.bat --no-browser` | Jangan buka browser otomatis |
 
+Pengaturan deteksi di `.env`: `CRS_PARANOIA_LEVEL` (1–4, bawaan 2) menentukan seberapa ketat rule OWASP CRS untuk SQL injection.
+
 ## Masalah umum
 
 | Gejala | Solusi |
@@ -66,7 +68,7 @@ aplikasi dijalankan ulang. Uji lewat menu user → *Kirim pesan uji*.
 
 | Folder | Isi |
 |---|---|
-| `app/` | Aplikasi Flask (`app.py`), rule engine (`rules.py`), analisis log (`security.py`), template |
+| `app/` | Aplikasi Flask (`app.py`), rule engine (`rules.py`), deteksi SQLi OWASP CRS (`security.py`, `data/crs/`), prioritas ML Decision Tree (`priority.py`, `data/priority/`), template |
 | `agent/` | Log agent untuk deteksi serangan (dipasang di server website yang dipantau) |
 | `evaluation/` | Situs uji, skrip evaluasi, Black Box Testing, kuesioner SUS, hasil evaluasi |
 | `tests/` | Test otomatis: `env\Scripts\python.exe -m unittest discover -s tests -v` |

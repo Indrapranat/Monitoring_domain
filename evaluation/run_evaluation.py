@@ -358,24 +358,30 @@ def part_c(app_url, port, log_path, token, domain_id, out_dir):
         ip_pairs.append((actual, predicted))
         lat = [(e.notified_at - started[ip]).total_seconds() for e in detected.get(ip, []) if e.notified_at]
         latencies += lat
+        # Prioritas dari model ML untuk tiap kejadian, mis. "S04:P1"; jumlah rule CRS untuk SQLi
+        priorities = ', '.join(f"{e.rule_code}:{e.priority}" for e in sorted(detected.get(ip, []), key=lambda e: e.rule_code))
+        crs = next((len(e.evidence.removeprefix('CRS ').split(', ')) for e in detected.get(ip, []) if e.evidence), None)
         rows.append([ip, desc, actual, ','.join(sorted(expected)) or '-', ','.join(sorted(found)) or '-',
                      predicted, 'benar' if found == expected else 'SALAH',
-                     round(min(lat), 1) if lat else None])
+                     round(min(lat), 1) if lat else None, priorities or '-', crs])
 
     write_csv(os.path.join(out_dir, 'bagian_c_serangan.csv'),
               ['ip', 'skenario', 'label_aktual', 'aturan_diharapkan', 'aturan_terdeteksi', 'prediksi', 'hasil',
-               'latensi_notifikasi_dtk'], rows)
+               'latensi_notifikasi_dtk', 'prioritas_ml', 'jumlah_rule_crs'], rows)
     matrix, per_class, accuracy = metrics_table(ip_pairs, ['Serangan', 'Normal'])
     precision = rule_tp / (rule_tp + rule_fp) if rule_tp + rule_fp else None
     recall = rule_tp / (rule_tp + rule_fn) if rule_tp + rule_fn else None
 
-    table = ['| IP | Skenario | Diharapkan | Terdeteksi | Hasil | Latensi notifikasi |', '|---|---|---|---|---|---:|']
+    table = ['| IP | Skenario | Diharapkan | Terdeteksi | Hasil | Rule CRS | Prioritas ML | Latensi notifikasi |',
+             '|---|---|---|---|---|---:|---|---:|']
     for r in rows:
-        table.append(f"| `{r[0]}` | {r[1]} | {r[3]} | {r[4]} | {r[6]} | {'—' if r[7] is None else f'{r[7]} dtk'} |")
+        table.append(f"| `{r[0]}` | {r[1]} | {r[3]} | {r[4]} | {r[6]} | {r[9] or '—'} | {r[8]} | "
+                     f"{'—' if r[7] is None else f'{r[7]} dtk'} |")
     avg_lat = sum(latencies) / len(latencies) if latencies else None
     md = (f"## Bagian C — Deteksi indikasi serangan\n\n"
           f"Trafik disimulasikan ke situs uji; access log dikirim log agent (interval 2 dtk) dan dianalisis "
-          f"aturan keamanan S01–S04. Penilaian per IP.\n\n"
+          f"aturan keamanan S01–S04 (SQL injection: OWASP CRS {monitoring.security.CRS['version']}, "
+          f"PL{monitoring.security.paranoia_level()}). Prioritas dari model ML (Decision Tree). Penilaian per IP.\n\n"
           f"- Akurasi per IP (serangan vs normal): **{pct(accuracy)}**\n"
           f"- Presisi per jenis serangan (IP + aturan): **{pct(precision)}** · Recall: **{pct(recall)}**\n"
           f"- Rata-rata latensi serangan dimulai → notifikasi Telegram: "

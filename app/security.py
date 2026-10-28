@@ -101,6 +101,23 @@ def paranoia_level():
     return max(1, min(4, int(raw))) if raw.isdigit() else 2
 
 
+# Variabel ModSecurity yang bisa direkonstruksi dari access log (lihat request_variables)
+ACCESS_LOG_TARGETS = {'ARGS', 'ARGS_NAMES', 'REQUEST_FILENAME', 'REQUEST_BASENAME', 'REQUEST_HEADERS',
+                      'REQUEST_HEADERS:User-Agent', 'REQUEST_HEADERS:Referer'}
+
+
+def rule_status(rule, level=None):
+    """(kode, keterangan) status satu rule CRS di aplikasi ini."""
+    level = level or paranoia_level()
+    if rule.get('unsupported'):
+        return 'unsupported', 'Tidak dipakai: butuh libinjection'
+    if not any(t in ACCESS_LOG_TARGETS for t in rule['targets']):
+        return 'blind', 'Tidak dipakai: hanya membaca cookie (tidak ada di access log)'
+    if rule['paranoia_level'] > level:
+        return 'inactive', f'Nonaktif: di atas PL{level}'
+    return 'active', 'Aktif'
+
+
 def active_crs_rules(level=None):
     level = level or paranoia_level()
     return [r for r in CRS['rules'] if r['paranoia_level'] <= level and not r.get('unsupported')]

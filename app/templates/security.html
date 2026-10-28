@@ -1,5 +1,5 @@
 {% extends '_app_base.html' %}
-{% from '_macros.html' import status_badge, rule_chip, card, card_header %}
+{% from '_macros.html' import status_badge, rule_chip, card, card_header, priority_control %}
 
 {% block title %}Keamanan{% endblock %}
 {% block breadcrumb %}<span class="tw-text-sm tw-text-slate-500">Keamanan</span>{% endblock %}
@@ -35,27 +35,39 @@
 </div>
 
 <div class="row g-4">
-  <div class="col-xl-9">
+  <div class="col-12">
     {% call card() %}
       {{ card_header('Kejadian', 'Satu IP + aturan yang sama dilaporkan ulang setelah jeda tanpa aktivitas.') }}
       {% if events %}
       <div class="table-responsive">
         <table class="table align-middle tw-m-0 tw-text-sm">
           <thead class="tw-text-xs tw-uppercase tw-tracking-wide">
-            <tr><th>Waktu</th><th>Domain</th><th>IP</th><th>Jenis</th><th>Tingkat</th>
+            <tr><th>Prioritas</th><th>Waktu</th><th>Sumber</th><th>Jenis, bukti &amp; saran</th><th>Tingkat</th>
                 <th class="tw-text-end">Jumlah</th><th>Contoh request</th>
                 <th title="Request mencurigakan pertama → notifikasi Telegram terkirim">Latensi</th></tr>
           </thead>
           <tbody>
             {% for e in events %}
             <tr>
+              <td>{{ priority_control(e, 'security') }}</td>
               <td class="tw-tabular-nums tw-text-slate-600 tw-whitespace-nowrap">{{ e.first_seen.strftime('%d/%m %H:%M:%S') }}</td>
-              <td class="tw-max-w-[10rem]"><a href="{{ url_for('domain_history', id=e.domain_id) }}" class="tw-block tw-truncate tw-font-medium tw-text-slate-900 tw-no-underline hover:tw-text-brand-600">{{ e.domain.nama | host }}</a></td>
-              <td class="tw-font-mono tw-text-xs tw-text-slate-700">{{ e.ip }}</td>
-              <td class="tw-whitespace-nowrap">{{ rule_chip(e.rule_code) }} <span class="tw-text-slate-700">{{ e.cause.split(' ', 1)[1] if ' ' in e.cause else e.cause }}</span></td>
+              <td class="tw-max-w-[10rem]">
+                <div class="tw-font-mono tw-text-xs tw-text-slate-800">{{ e.ip }}</div>
+                <a href="{{ url_for('domain_history', id=e.domain_id) }}" class="tw-block tw-truncate tw-text-xs tw-text-slate-500 tw-no-underline hover:tw-text-brand-600">{{ e.domain.nama | host }}</a>
+              </td>
+              <td class="tw-min-w-[18rem]">
+                <div class="tw-whitespace-nowrap">{{ rule_chip(e.rule_code) }} <span class="tw-text-slate-700">{{ e.cause.split(' ', 1)[1] if ' ' in e.cause else e.cause }}</span></div>
+                {% if e.evidence %}
+                {% set crs_ids = e.evidence.removeprefix('CRS ').split(', ') %}
+                <div class="tw-mt-1 tw-text-xs tw-text-slate-500" title="{{ e.evidence }}">
+                  <a href="{{ url_for('crs_rules') }}" class="tw-text-brand-600 tw-no-underline">OWASP CRS</a> {{ crs_ids[:3] | join(', ') }}{% if crs_ids | length > 3 %} +{{ crs_ids | length - 3 }}{% endif %}
+                </div>
+                {% endif %}
+                {% if e.recommendation %}<div class="tw-mt-1 tw-text-xs tw-text-slate-500"><i class="bi bi-arrow-return-right"></i> {{ e.recommendation }}</div>{% endif %}
+              </td>
               <td>{{ status_badge(e.severity) }}</td>
               <td class="tw-text-end tw-tabular-nums">{{ e.hits }}</td>
-              <td class="tw-max-w-[16rem]"><code class="tw-block tw-truncate tw-text-xs" title="{{ e.sample }}">{{ e.sample or '—' }}</code></td>
+              <td class="tw-max-w-[11rem]"><code class="tw-block tw-truncate tw-text-xs" title="{{ e.sample }}">{{ e.sample or '—' }}</code></td>
               <td class="tw-tabular-nums tw-text-slate-600 tw-whitespace-nowrap">
                 {% if e.notified_at %}{{ e.notify_latency | duration }}{% else %}<span class="tw-text-slate-400">tidak terkirim</span>{% endif %}
               </td>
@@ -74,7 +86,7 @@
     {% endcall %}
   </div>
 
-  <div class="col-xl-3">
+  <div class="col-lg-6 col-xl-4">
     {% call card() %}
       {{ card_header('Log agent', 'Domain yang mengirim access log') }}
       <ul class="tw-list-none tw-m-0 tw-p-0">

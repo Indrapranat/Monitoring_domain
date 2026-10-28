@@ -12,6 +12,48 @@
   </span>
 {%- endmacro %}
 
+{# Prioritas penanganan (hasil ML). Berlatar penuh agar beda dari badge severity yang berlatar muda. #}
+{% set PRIORITY_STYLE = {
+  'P1': ('tw-bg-rose-600 tw-text-white', 'Tangani sekarang', 'bi-lightning-charge-fill'),
+  'P2': ('tw-bg-amber-500 tw-text-slate-900', 'Segera periksa', 'bi-hourglass-split'),
+  'P3': ('tw-bg-slate-200 tw-text-slate-700', 'Pantau', 'bi-eye'),
+} %}
+
+{% macro priority_badge(priority, source=None, confidence=None, short=False) -%}
+  {% if priority in PRIORITY_STYLE %}
+    {% set classes, label, icon = PRIORITY_STYLE[priority] %}
+    <span class="tw-inline-flex tw-items-center tw-gap-1 tw-whitespace-nowrap tw-rounded-md tw-px-2 tw-py-0.5 tw-text-xs tw-font-bold {{ classes }}"
+          title="{{ 'Dikoreksi admin' if source == 'admin' else ('Keyakinan model ' ~ ((confidence or 0) * 100) | round | int ~ '%') }}">
+      <i class="bi {{ icon }}"></i>{{ priority }}{% if not short %} · {{ label }}{% endif %}{% if source == 'admin' %} <i class="bi bi-person-check-fill" aria-label="dikoreksi admin"></i>{% endif %}
+    </span>
+  {% else %}
+    <span class="tw-text-xs tw-text-slate-400">—</span>
+  {% endif %}
+{%- endmacro %}
+
+{# Badge prioritas + menu koreksi admin (POST /priority/label). source: 'incident' / 'security'. #}
+{% macro priority_control(obj, source) -%}
+  <div class="dropdown tw-inline-block">
+    <button class="btn btn-sm tw-p-0 tw-border-0 tw-whitespace-nowrap" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Ubah prioritas">
+      {{ priority_badge(obj.priority, obj.priority_source, obj.priority_confidence) }} <i class="bi bi-chevron-down tw-text-[10px] tw-text-slate-400"></i>
+    </button>
+    <div class="dropdown-menu tw-shadow-lg tw-text-sm">
+      <h6 class="dropdown-header">Koreksi prioritas (jadi data latih)</h6>
+      {% for p, (classes, label, icon) in PRIORITY_STYLE.items() %}
+      <form method="POST" action="{{ url_for('priority_label') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="source" value="{{ source }}">
+        <input type="hidden" name="id" value="{{ obj.id }}">
+        <input type="hidden" name="label" value="{{ p }}">
+        <button class="dropdown-item tw-flex tw-items-center tw-gap-2 {{ 'active' if obj.priority == p }}">
+          <i class="bi {{ icon }}"></i>{{ p }} · {{ label }}
+        </button>
+      </form>
+      {% endfor %}
+    </div>
+  </div>
+{%- endmacro %}
+
 {% macro severity_dot(status) -%}
   {% set color = SEVERITY_STYLE.get(status, ('slate', ''))[0] %}
   <span class="tw-inline-block tw-w-2 tw-h-2 tw-shrink-0 tw-rounded-full tw-bg-{{ color }}-500" aria-hidden="true"></span>

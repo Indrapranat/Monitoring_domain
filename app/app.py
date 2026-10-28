@@ -309,9 +309,13 @@ def record_check(domain, facts, rules, now=None):
         escalated = rule_engine.SEVERITY_RANK[severity] > rule_engine.SEVERITY_RANK[incident.severity]
         if escalated:
             incident.severity, incident.rule_code, incident.cause = severity, rule and rule['code'], cause
+        previous_priority = incident.priority
         assign_incident_priority(incident, domain, now)  # prioritas bisa naik seiring durasi
         if escalated:
             send_telegram_notification(format_incident(domain, incident, facts, escalated=True))
+        elif incident.notified_at and incident.priority == 'P1' and previous_priority in ('P2', 'P3'):
+            send_telegram_notification(format_priority_raised(
+                domain, incident, f"gangguan berlangsung {format_duration(now - incident.started_at)}"))
     elif domain.fail_streak >= CONFIRM_CHECKS:
         incident = Incident(domain_id=domain.id, severity=severity, rule_code=rule and rule['code'],
                             cause=cause, started_at=domain.bad_since or now)
@@ -541,7 +545,11 @@ def record_security_event(domain, ip, rule, facts, first, at):
         if evidence:
             known = set((recent.evidence or 'CRS ').removeprefix('CRS ').split(', ')) - {''}
             recent.evidence = ('CRS ' + ', '.join(sorted(known | set(evidence[4:].split(', ')))))[:255]
+        previous_priority = recent.priority
         assign_security_priority(recent, domain)
+        if recent.notified_at and recent.priority == 'P1' and previous_priority in ('P2', 'P3'):
+            send_telegram_notification(format_priority_raised(
+                domain, recent, f"IP {recent.ip}, {recent.hits} request"))
         return None
 
     sample_query = AccessLog.query.filter_by(domain_id=domain.id, ip=ip)
@@ -647,12 +655,33 @@ def format_measure(facts):
     return f"{escape(http_label(facts))} · {rt}"
 
 
+PRIORITY_ICON = {'P1': '🚨', 'P2': '⚠️', 'P3': '👀'}
+
+
+def format_priority(obj):
+    """Baris prioritas ML + saran tindakan untuk pesan Telegram."""
+    if not obj.priority:
+        return ""
+    return (f"\n{PRIORITY_ICON[obj.priority]} Prioritas: <b>{obj.priority} · "
+            f"{priority_engine.PRIORITIES[obj.priority]}</b>"
+            + (f"\nSaran: {escape(obj.recommendation)}" if obj.recommendation else ""))
+
+
 def format_incident(domain, incident, facts, escalated=False):
     head = "⬆️ <b>ESKALASI</b> → " if escalated else ""
     return (f"{head}{SEVERITY_ICON[incident.severity]} <b>{incident.severity.upper()}</b> · {escape(domain.nama)}\n"
             f"Penyebab: {escape(incident.cause)}\n"
             f"Hasil cek: {format_measure(facts)}\n"
-            f"Sejak {incident.started_at:%d/%m %H:%M:%S} ({domain.fail_streak}× cek berturut-turut)")
+            f"Sejak {incident.started_at:%d/%m %H:%M:%S} ({domain.fail_streak}× cek berturut-turut)"
+            f"{format_priority(incident)}")
+
+
+def format_priority_raised(domain, obj, what):
+    """Kasus yang masih berjalan naik ke P1 (mis. gangguan makin lama, serangan makin intens)."""
+    return (f"⏫ <b>PRIORITAS NAIK → {obj.priority} · {priority_engine.PRIORITIES[obj.priority]}</b>\n"
+            f"{escape(obj.cause)} · {escape(what)}\n"
+            f"Domain: {escape(domain.nama)}"
+            + (f"\nSaran: {escape(obj.recommendation)}" if obj.recommendation else ""))
 
 
 def describe_crs_evidence(evidence):
@@ -672,7 +701,8 @@ def format_security_event(domain, event):
             f"{escape(event.cause)}{evidence}\n"
             f"Domain: {escape(domain.nama)}\n"
             f"IP: <code>{escape(event.ip)}</code> · {event.hits} request{sample}\n"
-            f"Sejak {event.first_seen:%d/%m %H:%M:%S}")
+            f"Sejak {event.first_seen:%d/%m %H:%M:%S}"
+            f"{format_priority(event)}")
 
 
 def format_recovery(domain, incident, facts):
@@ -747,6 +777,7 @@ def display_host(url):
 app.jinja_env.filters['host'] = display_host
 app.jinja_env.filters['duration'] = lambda d: format_duration(d) if d is not None else '—'
 app.jinja_env.globals['now'] = datetime.now
+app.jinja_env.filters['fromjson'] = json.loads
 
 
 @app.context_processor
@@ -927,13 +958,17 @@ def dashboard():
     domains = Domain.query.order_by(Domain.nomor).all()
     latest, uptime, avg_rt = domain_overview()
     counts = {s: sum(1 for d in domains if d.status == s) for s in rule_engine.SEVERITIES}
+
+    # "Perlu ditangani": insiden terbuka + serangan 24 jam, urut prioritas ML lalu terbaru
+    rank = {'P1': 0, 'P2': 1, 'P3': 2}
+    todo = ([('incident', i) for i in Incident.query.filter_by(resolved_at=None).all()]
+            + [('security', e) for e in SecurityEvent.query
+               .filter(SecurityEvent.detected_at >= datetime.now() - timedelta(hours=24)).all()])
+    todo.sort(key=lambda t: (rank.get(t[1].priority, 3),
+                             -(t[1].started_at if t[0] == 'incident' else t[1].detected_at).timestamp()))
+
     return render_template('dashboard.html',
-                           domains=domains, latest=latest, uptime=uptime, avg_rt=avg_rt, counts=counts,
-                           open_incidents=Incident.query.filter_by(resolved_at=None)
-                                                        .order_by(Incident.started_at.desc()).all(),
-                           security_events=SecurityEvent.query
-                               .filter(SecurityEvent.detected_at >= datetime.now() - timedelta(hours=24))
-                               .order_by(SecurityEvent.detected_at.desc()).limit(5).all(),
+                           domains=domains, latest=latest, uptime=uptime, avg_rt=avg_rt, counts=counts, todo=todo,
                            recent_checks=DomainHistory.query.order_by(DomainHistory.id.desc()).limit(8).all())
 
 
@@ -1084,6 +1119,55 @@ def agent_token(id):
 # ============================================================
 # Prioritas: koreksi admin & latih ulang
 # ============================================================
+@app.route('/priority')
+@login_required
+def priority_page():
+    priority_model()
+    info = priority_state['info']
+
+    # Simulator: prediksi prioritas dari fitur yang diisi admin (tanpa menyimpan apa pun)
+    simulation = None
+    if request.args.get('simulate'):
+        sim_case = {'kind': request.args.get('kind') if request.args.get('kind') in priority_engine.KINDS else 'sqli'}
+        for name in priority_engine.FEATURE_NAMES:
+            try:
+                sim_case[name] = float(request.args.get(name) or 0)
+            except ValueError:
+                sim_case[name] = 0.0
+        label, confidence, path = priority_engine.predict(priority_model(), sim_case)
+        simulation = {'case': sim_case, 'label': label, 'confidence': confidence, 'path': path,
+                      'expert': priority_engine.expert_label(sim_case),
+                      'recommendation': priority_engine.recommend(sim_case, label, {'ip': '203.0.113.10',
+                                                                                    'domain': 'contoh.ac.id',
+                                                                                    'path': '/produk', 'params': ['id']})}
+
+    since = datetime.now() - timedelta(days=30)
+    distribution = defaultdict(int)
+    for (p,) in db.session.query(Incident.priority).filter(Incident.started_at >= since):
+        distribution[p] += 1
+    for (p,) in db.session.query(SecurityEvent.priority).filter(SecurityEvent.detected_at >= since):
+        distribution[p] += 1
+    labels = PriorityLabel.query.order_by(PriorityLabel.created_at.desc()).limit(30).all()
+    return render_template('priority_model.html', info=info, labels=labels, simulation=simulation,
+                           distribution=distribution, kinds=priority_engine.KINDS,
+                           priorities=priority_engine.PRIORITIES, features=priority_engine.NUMERIC_FEATURES)
+
+
+@app.route('/crs')
+@login_required
+def crs_rules():
+    since = datetime.now() - timedelta(days=30)
+    hits = defaultdict(int)
+    for (ids,) in db.session.query(AccessLog.sqli).filter(AccessLog.sqli.isnot(None), AccessLog.ts >= since):
+        for rule_id in ids.split(','):
+            hits[rule_id] += 1
+    level = security.paranoia_level()
+    rows = [{'rule': r, 'status': security.rule_status(r, level), 'hits': hits.get(str(r['id']), 0)}
+            for r in sorted(security.CRS['rules'], key=lambda r: r['id'])]
+    return render_template('crs.html', rows=rows, crs=security.CRS, level=level,
+                           active=sum(1 for r in rows if r['status'][0] == 'active'))
+
+
 @app.route('/priority/label', methods=['POST'])
 @login_required
 def priority_label():

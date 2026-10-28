@@ -5,13 +5,12 @@ Jalankan dari root project:  env\\Scripts\\python.exe -m unittest discover -s te
 import os
 import sys
 import unittest
-from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'app'))
 
 import priority  # noqa: E402
 from test_app import DOWN, SEED_MODEL, AppTestCase  # noqa: E402
-from test_security import BASE, log_line  # noqa: E402
+from test_security import log_line  # noqa: E402
 
 import app as monitoring  # noqa: E402
 from app import Incident, PriorityLabel, SecurityEvent, db  # noqa: E402
@@ -114,6 +113,33 @@ class PriorityIntegrationTest(AppTestCase):
         self.assertTrue(os.path.isfile(monitoring.PRIORITY_MODEL_FILE))
         db.session.refresh(event)
         self.assertEqual((event.priority, event.priority_source), ('P2', 'admin'))  # tidak ditimpa model
+
+    def test_telegram_includes_priority_and_raise_notice(self):
+        for i in range(3):
+            self.run_check(self.domain, DOWN, i)
+        self.assertIn('Prioritas: <b>P2', self.sent[0])
+        self.assertIn('Saran:', self.sent[0])
+        for i in range(3, 20):
+            self.run_check(self.domain, DOWN, i)
+        raised = [m for m in self.sent if 'PRIORITAS NAIK' in m]
+        self.assertEqual(len(raised), 1)  # sekali saja saat naik ke P1
+        self.assertIn('P1', raised[0])
+
+    def test_pages_render(self):
+        for i in range(3):
+            self.run_check(self.domain, DOWN, i)
+        self.ingest([log_line(ip='10.0.0.7', path='/cari?q=1+or+2+kamar', status=200)])
+        self.login()
+        for url in ['/priority', '/priority?simulate=1&kind=sqli&hits=5&crs_rules=6&server_error_ratio=0.5',
+                    '/crs', '/dashboard', '/incidents', '/security']:
+            with self.subTest(url):
+                self.assertEqual(self.client.get(url).status_code, 200)
+        dashboard = self.client.get('/dashboard').get_data(as_text=True)
+        self.assertIn('Perlu ditangani', dashboard)
+        self.assertIn(Incident.query.one().recommendation, dashboard)
+        crs_page = self.client.get('/crs').get_data(as_text=True)
+        self.assertIn('942100', crs_page)
+        self.assertIn('butuh libinjection', crs_page)
 
     def test_invalid_label_rejected(self):
         self.login()

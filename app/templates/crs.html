@@ -1,0 +1,81 @@
+{% extends '_app_base.html' %}
+{% from '_macros.html' import card, card_header %}
+
+{% block title %}Rule OWASP CRS{% endblock %}
+{% block breadcrumb %}<span class="tw-text-sm tw-text-slate-500">Rule OWASP CRS</span>{% endblock %}
+{% block page_title %}Rule SQL Injection · OWASP CRS {{ crs.version }}{% endblock %}
+{% block page_subtitle %}Deteksi SQL injection (aturan S04) memakai rule resmi OWASP Core Rule Set, bukan rule buatan sendiri.{% endblock %}
+{% block page_actions %}
+  <a href="{{ crs.url }}" target="_blank" rel="noopener" class="btn tw-bg-white tw-border tw-border-slate-200"><i class="bi bi-github me-1"></i>Sumber resmi</a>
+{% endblock %}
+
+{% block content %}
+{% set status_style = {
+  'active': ('tw-bg-emerald-50 tw-text-emerald-700 tw-ring-emerald-600/20', 'bi-check-circle-fill'),
+  'inactive': ('tw-bg-slate-100 tw-text-slate-600 tw-ring-slate-500/20', 'bi-pause-circle'),
+  'blind': ('tw-bg-slate-100 tw-text-slate-600 tw-ring-slate-500/20', 'bi-eye-slash'),
+  'unsupported': ('tw-bg-rose-50 tw-text-rose-700 tw-ring-rose-600/20', 'bi-x-circle'),
+} %}
+<div class="row g-4 tw-mb-8">
+  {% set tiles = [
+    ('Versi rule', 'CRS ' ~ crs.version, 'Apache License 2.0'),
+    ('Tingkat paranoia', 'PL' ~ level, 'atur CRS_PARANOIA_LEVEL di .env'),
+    ('Rule aktif', active ~ ' / ' ~ rows | length, 'rule REQUEST-942'),
+    ('Kecocokan 30 hari', rows | sum(attribute='hits'), 'request di access log'),
+  ] %}
+  {% for label, value, hint in tiles %}
+  <div class="col-6 col-xl-3">
+    <div class="tw-h-full tw-rounded-2xl tw-border tw-border-slate-200 tw-bg-white tw-p-5">
+      <div class="tw-text-sm tw-text-slate-500">{{ label }}</div>
+      <div class="tw-mt-2 tw-text-2xl tw-font-bold tw-tabular-nums tw-text-slate-900">{{ value }}</div>
+      <div class="tw-mt-1 tw-text-xs tw-text-slate-400">{{ hint }}</div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="tw-mb-8 tw-rounded-2xl tw-border tw-border-slate-200 tw-bg-white tw-p-5 tw-text-sm tw-text-slate-600">
+  <h2 class="tw-m-0 tw-mb-2 tw-text-base tw-font-semibold tw-text-slate-900"><i class="bi bi-info-circle me-1 tw-text-brand-600"></i>Cara rule dipakai</h2>
+  <ul class="tw-m-0 tw-space-y-1 tw-pl-5">
+    <li>File rule resmi disimpan apa adanya di <code>app/data/crs/</code>. Pola regex, target, transformasi (<code>t:urlDecodeUni</code> dll.), dan rule berantai dijalankan seperti di ModSecurity.</li>
+    <li>Rule <strong>942100</strong> dan <strong>942101</strong> memakai libinjection (pustaka C) yang tidak tersedia siap pakai di Windows. Sebagai gantinya tingkat paranoia bawaan dinaikkan ke <strong>PL2</strong>.</li>
+    <li>Access log hanya mencatat URL, User-Agent, dan Referer. Rule yang hanya membaca cookie tidak bisa dipakai, dan SQL injection di isi form (POST body) tidak terlihat.</li>
+  </ul>
+</div>
+
+{% call card() %}
+  {{ card_header('Daftar rule', crs.source) }}
+  <div class="table-responsive">
+    <table class="table align-middle tw-m-0 tw-text-sm">
+      <thead class="tw-text-xs tw-uppercase tw-tracking-wide">
+        <tr><th>ID</th><th>PL</th><th>Deteksi</th><th>Status</th><th class="tw-text-end">Cocok (30 hari)</th></tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        {% set r = row.rule %}
+        {% set classes, icon = status_style[row.status[0]] %}
+        <tr class="{{ '' if row.status[0] == 'active' else 'tw-text-slate-400' }}">
+          <td class="tw-font-mono tw-text-xs tw-font-semibold">{{ r.id }}</td>
+          <td class="tw-tabular-nums">{{ r.paranoia_level }}</td>
+          <td class="tw-min-w-[20rem]">
+            <div class="{{ 'tw-text-slate-800' if row.status[0] == 'active' }}">{{ r.msg }}</div>
+            {% if r.chain or r.translated %}
+            <div class="tw-mt-0.5 tw-text-xs tw-text-slate-500">
+              {% if r.chain %}<span class="me-2"><i class="bi bi-link-45deg"></i>rule berantai</span>{% endif %}
+              {% if r.translated %}<span title="Sintaks PCRE diterjemahkan ke Python tanpa mengubah makna"><i class="bi bi-arrow-left-right"></i> {{ r.translated | join(', ') }}</span>{% endif %}
+            </div>
+            {% endif %}
+          </td>
+          <td>
+            <span class="tw-inline-flex tw-items-center tw-gap-1.5 tw-whitespace-nowrap tw-rounded-full tw-px-2.5 tw-py-1 tw-text-xs tw-font-semibold tw-ring-1 tw-ring-inset {{ classes }}">
+              <i class="bi {{ icon }}"></i>{{ row.status[1] }}
+            </span>
+          </td>
+          <td class="tw-text-end tw-tabular-nums {{ 'tw-font-semibold tw-text-slate-900' if row.hits }}">{{ row.hits or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endcall %}
+{% endblock %}
