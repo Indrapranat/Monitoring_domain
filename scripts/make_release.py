@@ -32,7 +32,8 @@ DB_DIR = os.path.join(ROOT, 'database')
 SQL_DUMP = os.path.join(DB_DIR, 'monitoring_domain.sql')
 SQLITE_DB = os.path.join(DB_DIR, 'monitoring_domain.sqlite')
 # Urutan mengikuti foreign key
-TABLES = ['users', 'domains', 'rules', 'domain_history', 'incidents', 'access_logs', 'security_events']
+TABLES = ['users', 'domains', 'rules', 'domain_history', 'incidents', 'access_logs', 'security_events',
+          'priority_labels']
 EXTRA_FILES = ['proposal.docx']
 
 
