@@ -1,7 +1,8 @@
 from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify, Response
 from flask_sqlalchemy import SQLAlchemy
 from flask_wtf.csrf import CSRFProtect
-from sqlalchemy import create_engine, text, func, case
+from sqlalchemy import create_engine, text, func, case, or_
+from urllib.parse import parse_qsl
 from sqlalchemy.engine import make_url
 import requests
 import logging
@@ -23,6 +24,7 @@ import time
 from functools import wraps
 from dotenv import load_dotenv
 
+import priority as priority_engine
 import rules as rule_engine
 import security
 
@@ -176,6 +178,10 @@ class SecurityEvent(db.Model):
     last_seen = db.Column(db.DateTime, nullable=False)
     detected_at = db.Column(db.DateTime, nullable=False)
     notified_at = db.Column(db.DateTime)
+    priority = db.Column(db.String(2))              # P1/P2/P3 dari model ML atau koreksi admin
+    priority_confidence = db.Column(db.Float)       # keyakinan model 0-1
+    priority_source = db.Column(db.String(10))      # 'model' / 'admin'
+    recommendation = db.Column(db.String(255))      # saran tindakan
 
     domain = db.relationship('Domain', backref=db.backref('security_events', lazy=True))
 
@@ -196,6 +202,10 @@ class Incident(db.Model):
     notified_at = db.Column(db.DateTime)                 # notifikasi Telegram terkirim
     resolved_at = db.Column(db.DateTime)                 # kembali Normal
     recovery_notified_at = db.Column(db.DateTime)
+    priority = db.Column(db.String(2))
+    priority_confidence = db.Column(db.Float)
+    priority_source = db.Column(db.String(10))
+    recommendation = db.Column(db.String(255))
 
     domain = db.relationship('Domain', backref=db.backref('incidents', lazy=True))
 
@@ -206,6 +216,19 @@ class Incident(db.Model):
     @property
     def notify_latency(self):
         return (self.notified_at - self.started_at) if self.notified_at else None
+
+
+class PriorityLabel(db.Model):
+    """Koreksi prioritas dari admin; menjadi data latih tambahan model ML."""
+    __tablename__ = 'priority_labels'
+    __table_args__ = (db.UniqueConstraint('source_type', 'source_id'),)
+    id = db.Column(db.Integer, primary_key=True)
+    source_type = db.Column(db.String(10), nullable=False)  # 'incident' / 'security'
+    source_id = db.Column(db.Integer, nullable=False)
+    label = db.Column(db.String(2), nullable=False)
+    features = db.Column(db.Text, nullable=False)           # JSON fitur saat dikoreksi
+    labeled_by = db.Column(db.String(20))
+    created_at = db.Column(db.DateTime, nullable=False)
 
 
 # ============================================================
@@ -283,13 +306,17 @@ def record_check(domain, facts, rules, now=None):
 
     if incident:
         # Eskalasi: Warning -> Critical
-        if rule_engine.SEVERITY_RANK[severity] > rule_engine.SEVERITY_RANK[incident.severity]:
+        escalated = rule_engine.SEVERITY_RANK[severity] > rule_engine.SEVERITY_RANK[incident.severity]
+        if escalated:
             incident.severity, incident.rule_code, incident.cause = severity, rule and rule['code'], cause
+        assign_incident_priority(incident, domain, now)  # prioritas bisa naik seiring durasi
+        if escalated:
             send_telegram_notification(format_incident(domain, incident, facts, escalated=True))
     elif domain.fail_streak >= CONFIRM_CHECKS:
         incident = Incident(domain_id=domain.id, severity=severity, rule_code=rule and rule['code'],
                             cause=cause, started_at=domain.bad_since or now)
         db.session.add(incident)
+        assign_incident_priority(incident, domain, now)
         if send_telegram_notification(format_incident(domain, incident, facts)):
             incident.notified_at = datetime.now()
     return severity
@@ -322,6 +349,141 @@ def check_all_domains():
     finally:
         check_lock.release()
     logging.info(f"Pengecekan {len(urls)} domain selesai dalam {time.time() - start_time:.2f} detik")
+
+
+# ============================================================
+# Prioritas penanganan (machine learning, Decision Tree)
+# ============================================================
+INSTANCE_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'instance'))
+PRIORITY_MODEL_FILE = os.path.join(INSTANCE_DIR, 'priority_model.joblib')
+priority_lock = threading.Lock()
+priority_state = {'model': None, 'info': None}
+KIND_METRIC = {'brute_force': 'login_attempts_5m', 'access_denied': 'auth_failures_5m',
+               'flood': 'requests_1m', 'sqli': 'sqli_hits_5m'}
+
+
+def admin_priority_cases():
+    return [dict(json.loads(label.features), label=label.label) for label in PriorityLabel.query.all()]
+
+
+def train_priority_model():
+    """Latih Decision Tree dari data awal + koreksi admin, simpan ke instance/."""
+    import joblib
+    import sklearn
+    model, info = priority_engine.train(priority_engine.load_seed_cases(), admin_priority_cases())
+    info.update(trained_at=datetime.now().strftime('%d/%m/%Y %H:%M:%S'), sklearn=sklearn.__version__)
+    os.makedirs(INSTANCE_DIR, exist_ok=True)
+    joblib.dump({'model': model, 'info': info}, PRIORITY_MODEL_FILE)
+    with priority_lock:
+        priority_state.update(model=model, info=info)
+    logging.info(f"Model prioritas dilatih: {info['n_seed']} data awal + {info['n_admin']} koreksi admin.")
+    return info
+
+
+def priority_model():
+    if priority_state['model'] is None:
+        import joblib
+        import sklearn
+        try:
+            saved = joblib.load(PRIORITY_MODEL_FILE)
+            if saved['info'].get('sklearn') != sklearn.__version__:
+                raise ValueError('model dibuat dengan versi scikit-learn lain')
+            with priority_lock:
+                priority_state.update(saved)
+        except Exception as e:  # belum ada / versi berbeda -> latih ulang (kurang dari 1 detik)
+            logging.info(f"Model prioritas dilatih ulang ({e.__class__.__name__}).")
+            train_priority_model()
+    return priority_state['model']
+
+
+def incident_case(incident, now=None):
+    """Fitur ML untuk satu insiden ketersediaan."""
+    end = incident.resolved_at or now or datetime.now()
+    checks = (DomainHistory.query
+              .filter(DomainHistory.domain_id == incident.domain_id,
+                      DomainHistory.timestamp >= incident.started_at, DomainHistory.timestamp <= end).all())
+    bad = [h for h in checks if h.status != 'Normal']
+    total = len(checks) or 1
+    return {
+        'kind': priority_engine.RULE_KIND.get(incident.rule_code, 'client_error'),
+        'severity_rank': rule_engine.SEVERITY_RANK.get(incident.severity, 1),
+        'hits': len(bad),
+        'duration_min': round((end - incident.started_at).total_seconds() / 60, 2),
+        'repeat_24h': Incident.query.filter(Incident.domain_id == incident.domain_id,
+                                            Incident.started_at >= incident.started_at - timedelta(hours=24),
+                                            Incident.started_at < incident.started_at).count(),
+        'server_error_ratio': round(sum(1 for h in bad if h.rule_code in ('R01', 'R02')) / total, 3),
+        'ok_ratio': round((len(checks) - len(bad)) / total, 3),
+        'crs_rules': 0,
+    }
+
+
+def security_case(event):
+    """Fitur ML untuk satu indikasi serangan: respons server atas request berbahaya ikut dinilai."""
+    kind = priority_engine.RULE_KIND.get(event.rule_code, 'flood')
+    condition = SECURITY_WINDOWS[KIND_METRIC[kind]][1]
+    query = (db.session.query(AccessLog.status)
+             .filter(AccessLog.domain_id == event.domain_id, AccessLog.ip == event.ip,
+                     AccessLog.ts >= event.first_seen, AccessLog.ts <= event.last_seen))
+    if condition is not None:
+        query = query.filter(condition)
+    statuses = [s for (s,) in query]
+    total = len(statuses) or 1
+    crs_ids = event.evidence.removeprefix('CRS ').split(', ') if event.evidence else []
+    return {
+        'kind': kind,
+        'severity_rank': rule_engine.SEVERITY_RANK.get(event.severity, 1),
+        'hits': event.hits,
+        'duration_min': round((event.last_seen - event.first_seen).total_seconds() / 60, 2),
+        'repeat_24h': SecurityEvent.query.filter(SecurityEvent.domain_id == event.domain_id,
+                                                 SecurityEvent.ip == event.ip,
+                                                 SecurityEvent.detected_at >= event.detected_at - timedelta(hours=24),
+                                                 SecurityEvent.detected_at < event.detected_at).count(),
+        'server_error_ratio': round(sum(1 for s in statuses if s >= 500) / total, 3),
+        'ok_ratio': round(sum(1 for s in statuses if s < 400) / total, 3),
+        'crs_rules': len(crs_ids),
+    }
+
+
+def priority_context(obj, domain):
+    ctx = {'domain': display_host(domain.nama)}
+    if isinstance(obj, SecurityEvent):
+        ctx['ip'] = obj.ip
+        if obj.sample and ' ' in obj.sample:
+            path = obj.sample.split(' ', 1)[1]
+            ctx['path'] = path.split('?', 1)[0]
+            ctx['params'] = sorted({k for k, _ in parse_qsl(path.partition('?')[2], keep_blank_values=True)})[:3]
+    return ctx
+
+
+def assign_priority(obj, case, domain):
+    """Isi prioritas + rekomendasi. Koreksi admin tidak ditimpa model."""
+    if obj.priority_source != 'admin':
+        label, confidence, _ = priority_engine.predict(priority_model(), case)
+        obj.priority, obj.priority_confidence, obj.priority_source = label, round(confidence, 3), 'model'
+    obj.recommendation = priority_engine.recommend(case, obj.priority, priority_context(obj, domain))
+
+
+def assign_incident_priority(incident, domain, now=None):
+    assign_priority(incident, incident_case(incident, now), domain)
+
+
+def assign_security_priority(event, domain):
+    assign_priority(event, security_case(event), domain)
+
+
+def refresh_priorities(days=7):
+    """Hitung ulang prioritas insiden terbuka/terbaru dan serangan beberapa hari terakhir."""
+    since = datetime.now() - timedelta(days=days)
+    count = 0
+    for inc in Incident.query.filter(or_(Incident.resolved_at.is_(None), Incident.started_at >= since)):
+        assign_incident_priority(inc, inc.domain)
+        count += 1
+    for event in SecurityEvent.query.filter(SecurityEvent.detected_at >= since):
+        assign_security_priority(event, event.domain)
+        count += 1
+    db.session.commit()
+    return count
 
 
 # ============================================================
@@ -379,6 +541,7 @@ def record_security_event(domain, ip, rule, facts, first, at):
         if evidence:
             known = set((recent.evidence or 'CRS ').removeprefix('CRS ').split(', ')) - {''}
             recent.evidence = ('CRS ' + ', '.join(sorted(known | set(evidence[4:].split(', ')))))[:255]
+        assign_security_priority(recent, domain)
         return None
 
     sample_query = AccessLog.query.filter_by(domain_id=domain.id, ip=ip)
@@ -395,6 +558,7 @@ def record_security_event(domain, ip, rule, facts, first, at):
         last_seen=at, detected_at=datetime.now(),
     )
     db.session.add(event)
+    assign_security_priority(event, domain)
     if send_telegram_notification(format_security_event(domain, event)):
         event.notified_at = datetime.now()
     return event
@@ -918,6 +1082,45 @@ def agent_token(id):
 
 
 # ============================================================
+# Prioritas: koreksi admin & latih ulang
+# ============================================================
+@app.route('/priority/label', methods=['POST'])
+@login_required
+def priority_label():
+    """Admin mengoreksi prioritas; fitur kasus disimpan sebagai data latih."""
+    source, label = request.form.get('source'), request.form.get('label')
+    model_cls = {'incident': Incident, 'security': SecurityEvent}.get(source)
+    if model_cls is None or label not in priority_engine.PRIORITIES or not request.form.get('id', '').isdigit():
+        flash("Data koreksi prioritas tidak valid.", "error")
+        return redirect(request.referrer or url_for('dashboard'))
+
+    obj = db.get_or_404(model_cls, int(request.form['id']))
+    case_features = incident_case(obj) if source == 'incident' else security_case(obj)
+    record = (PriorityLabel.query.filter_by(source_type=source, source_id=obj.id).first()
+              or PriorityLabel(source_type=source, source_id=obj.id))
+    record.label, record.features = label, json.dumps(case_features)
+    record.labeled_by, record.created_at = session.get('username'), datetime.now()
+    db.session.add(record)
+
+    obj.priority, obj.priority_confidence, obj.priority_source = label, 1.0, 'admin'
+    obj.recommendation = priority_engine.recommend(case_features, label, priority_context(obj, obj.domain))
+    db.session.commit()
+    flash(f"Prioritas diubah menjadi {label}. Klik \"Latih ulang\" agar model belajar dari koreksi ini.", "success")
+    return redirect(request.referrer or url_for('dashboard'))
+
+
+@app.route('/priority/retrain', methods=['POST'])
+@login_required
+def priority_retrain():
+    info = train_priority_model()
+    updated = refresh_priorities()
+    accuracy = f"{info['cv_accuracy']:.1%}" if info['cv_accuracy'] is not None else '—'
+    flash(f"Model dilatih ulang ({info['n_seed']} data awal + {info['n_admin']} koreksi admin, "
+          f"akurasi validasi silang {accuracy}); {updated} kasus diperbarui.", "success")
+    return redirect(request.referrer or url_for('dashboard'))
+
+
+# ============================================================
 # Keamanan (indikasi serangan)
 # ============================================================
 @app.route('/security')
@@ -1189,6 +1392,12 @@ def upgrade_schema():
     # Kolom baru sejak iterasi 6 (berlaku untuk MySQL dan SQLite)
     if 'evidence' not in columns('security_events'):
         statements.append("ALTER TABLE security_events ADD COLUMN evidence VARCHAR(255) NULL")
+    for table in ('incidents', 'security_events'):
+        existing = columns(table)
+        for name, ddl in [('priority', 'VARCHAR(2) NULL'), ('priority_confidence', 'FLOAT NULL'),
+                          ('priority_source', 'VARCHAR(10) NULL'), ('recommendation', 'VARCHAR(255) NULL')]:
+            if name not in existing:
+                statements.append(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
 
     if db.engine.dialect.name != 'mysql':
         for sql in statements:
@@ -1255,6 +1464,29 @@ def init_db():
         seed_rules()
         if DEV_MODE:
             get_or_create_dev_user()
+        priority_model()  # muat model prioritas (atau latih jika belum ada)
+        rescanned = rescan_legacy_sqli()
+        # Isi prioritas kasus lama yang belum punya prioritas
+        if (rescanned or Incident.query.filter(Incident.priority.is_(None)).count()
+                or SecurityEvent.query.filter(SecurityEvent.priority.is_(None)).count()):
+            refresh_priorities(days=30)
+
+
+def rescan_legacy_sqli():
+    """Access log dari sebelum OWASP CRS menyimpan nama signature lama; pindai ulang dengan CRS
+    dan lengkapi bukti kejadian SQLi lama. Return jumlah baris yang diubah."""
+    legacy = [log for log in AccessLog.query.filter(AccessLog.sqli.isnot(None))
+              if not log.sqli.replace(',', '').isdigit()]
+    for log in legacy:
+        log.sqli = ','.join(str(i) for i in security.crs_sqli_matches(log.path, log.user_agent or '')) or None
+    db.session.flush()
+    events = SecurityEvent.query.filter(SecurityEvent.rule_code == 'S04', SecurityEvent.evidence.is_(None)).all()
+    for event in events:
+        event.evidence = crs_evidence(event.domain_id, event.ip, event.last_seen)
+    db.session.commit()
+    if legacy or events:
+        logging.info(f"Pindai ulang CRS: {len(legacy)} access log lama, {len(events)} kejadian SQLi dilengkapi.")
+    return len(legacy) + len(events)
 
 
 if __name__ == '__main__':

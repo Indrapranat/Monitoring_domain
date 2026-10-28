@@ -24,3 +24,6 @@ agent_state.json
 # Paket rilis & database hasil make_release.py
 dist/
 database/
+
+# Model ML hasil pelatihan (dibuat ulang otomatis)
+instance/

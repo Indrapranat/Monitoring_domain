@@ -5,6 +5,7 @@ Jalankan dari root project:  env\\Scripts\\python.exe -m unittest discover -s te
 """
 import os
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timedelta
 from unittest import mock
@@ -16,6 +17,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'app'))
 
 import app as monitoring  # noqa: E402
 from app import Domain, DomainHistory, Incident, app, db  # noqa: E402
+
+# Model prioritas: dilatih sekali dari data awal, file model ditulis ke folder sementara
+monitoring.INSTANCE_DIR = tempfile.mkdtemp(prefix='monitoring-test-')
+monitoring.PRIORITY_MODEL_FILE = os.path.join(monitoring.INSTANCE_DIR, 'priority_model.joblib')
+SEED_MODEL = monitoring.priority_engine.train(monitoring.priority_engine.load_seed_cases())
 
 OK = {'status_code': 200, 'response_time_ms': 300, 'error_type': 'none'}
 SLOW = {'status_code': 200, 'response_time_ms': 5000, 'error_type': 'none'}
@@ -31,6 +37,7 @@ class AppTestCase(unittest.TestCase):
         db.create_all()
         monitoring.seed_rules()
         monitoring.login_failures.clear()
+        monitoring.priority_state.update(model=SEED_MODEL[0], info=SEED_MODEL[1])
         self.sent = []
         patcher = mock.patch.object(monitoring, 'send_telegram_notification',
                                     side_effect=lambda msg: self.sent.append(msg) or True)

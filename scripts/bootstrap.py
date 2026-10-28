@@ -34,7 +34,7 @@ ENV_FILE = os.path.join(ROOT, '.env')
 SQL_DUMP = os.path.join(ROOT, 'database', 'monitoring_domain.sql')
 SQLITE_DB = os.path.join(ROOT, 'database', 'monitoring_domain.sqlite')
 MIN_PYTHON = (3, 9)
-IMPORT_CHECK = 'import flask, flask_sqlalchemy, flask_wtf, sqlalchemy, pymysql, apscheduler, requests, dotenv'
+IMPORT_CHECK = 'import flask, flask_sqlalchemy, flask_wtf, sqlalchemy, pymysql, apscheduler, requests, dotenv, sklearn'
 
 
 def say(msg):
