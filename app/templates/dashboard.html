@@ -1,5 +1,5 @@
 {% extends '_app_base.html' %}
-{% from '_macros.html' import status_badge, severity_dot, uptime_bar, rt, rule_chip, card, card_header, priority_badge %}
+{% from '_macros.html' import status_badge, severity_dot, uptime_bar, rt, rule_chip, card, card_header, priority_badge, domain_logo %}
 
 {% block title %}Dashboard{% endblock %}
 {% block breadcrumb %}<span class="tw-text-sm tw-text-slate-500">Dashboard</span>{% endblock %}
@@ -66,7 +66,7 @@
           <i class="bi {{ 'bi-exclamation-octagon' if source == 'incident' else 'bi-shield-exclamation' }} tw-text-slate-400" aria-label="{{ 'Insiden' if source == 'incident' else 'Serangan' }}"></i>
           <span class="tw-font-semibold tw-text-slate-900">{{ item.cause }}</span>
           {% if source == 'security' %}<span class="tw-font-mono tw-text-xs tw-text-slate-600">{{ item.ip }}</span> <span class="tw-text-slate-500">→</span>{% endif %}
-          <a href="{{ url_for('domain_history', id=item.domain_id) }}" class="tw-text-slate-600 tw-no-underline hover:tw-text-brand-600">{{ item.domain.nama | host }}</a>
+          {{ domain_logo(item.domain, 20) }}<a href="{{ url_for('domain_history', id=item.domain_id) }}" class="tw-text-slate-600 tw-no-underline hover:tw-text-brand-600">{{ item.domain.nama | host }}</a>
         </div>
         {% if item.recommendation %}<div class="tw-mt-1 tw-text-xs tw-text-slate-600"><i class="bi bi-arrow-return-right"></i> {{ item.recommendation }}</div>{% endif %}
       </div>
@@ -115,7 +115,7 @@
             <tr data-id="{{ domain.id }}" data-status="{{ domain.status }}" data-name="{{ domain.nama | lower }}">
               <td class="tw-text-slate-400 tw-tabular-nums">{{ domain.nomor or '—' }}</td>
               <td class="tw-max-w-[14rem]">
-                <a href="{{ url_for('domain_history', id=domain.id) }}" class="tw-block tw-truncate tw-font-medium tw-text-slate-900 tw-no-underline hover:tw-text-brand-600" title="{{ domain.nama }}">{{ domain.nama | host }}</a>
+                <div class="tw-flex tw-items-center tw-gap-2.5 tw-min-w-0">{{ domain_logo(domain, 26) }}<a href="{{ url_for('domain_history', id=domain.id) }}" class="tw-truncate tw-font-medium tw-text-slate-900 tw-no-underline hover:tw-text-brand-600" title="{{ domain.nama }}">{{ domain.nama | host }}</a></div>
               </td>
               <td class="js-status">{{ status_badge(domain.status) }}</td>
               <td class="js-rule">{{ rule_chip(last.rule_code if last else None) }}</td>
@@ -154,7 +154,7 @@
         <li class="tw-flex tw-items-start tw-gap-3 tw-border-b tw-border-slate-100 tw-px-5 tw-py-3">
           <span class="tw-mt-1.5">{{ severity_dot(check.status) }}</span>
           <div class="tw-min-w-0 tw-flex-1">
-            <div class="tw-truncate tw-text-sm tw-font-medium tw-text-slate-800">{{ check.domain.nama | host }}</div>
+            <div class="tw-flex tw-items-center tw-gap-2 tw-min-w-0">{{ domain_logo(check.domain, 18) }}<span class="tw-truncate tw-text-sm tw-font-medium tw-text-slate-800">{{ check.domain.nama | host }}</span></div>
             <div class="tw-text-xs tw-text-slate-500">{{ check.status }} · {{ check.http_status or '—' }}{% if check.response_time_ms is not none %} · {{ check.response_time_ms }} ms{% endif %}{% if check.rule_code %} · {{ check.rule_code }}{% endif %}</div>
           </div>
           <time class="tw-text-xs tw-tabular-nums tw-text-slate-400">{{ check.timestamp.strftime('%H:%M') }}</time>

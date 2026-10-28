@@ -1,0 +1,145 @@
+/* ==========================================================================
+   Halaman admin: logo domain + tema gelap.
+   Tema diatur lewat atribut data-bs-theme="light|dark" di <html> (Bootstrap 5.3),
+   dipasang oleh skrip kecil di <head> sebelum halaman digambar (tanpa kedipan).
+   ========================================================================== */
+
+:root {
+  --spark-line: #4f46e5;
+  --spark-grid: #e2e8f0;
+  --spark-fail: #e11d48;
+  --logo-tile: #ffffff;
+  --logo-border: #e2e8f0;
+}
+
+/* --------------------------------------------------------------------------
+   Logo domain: logo asli di petak terang; jika tidak ada, inisial berwarna
+   -------------------------------------------------------------------------- */
+.domain-logo {
+  --size: 28px;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: var(--size);
+  height: var(--size);
+  border-radius: calc(var(--size) * 0.28);
+  background: var(--logo-tile);
+  border: 1px solid var(--logo-border);
+  overflow: hidden;
+  vertical-align: middle;
+}
+.domain-logo img { width: 74%; height: 74%; object-fit: contain; }
+.domain-logo.is-fallback {
+  background: hsl(var(--hue, 230) 55% 46%);
+  border-color: transparent;
+}
+.domain-logo.is-fallback::after {
+  content: attr(data-initial);
+  color: #fff;
+  font-weight: 700;
+  font-size: calc(var(--size) * 0.46);
+  line-height: 1;
+}
+
+/* --------------------------------------------------------------------------
+   Tema gelap
+   Permukaan: halaman #0b1220 < kartu #121a2b < isi kartu #172136 < elemen #1f2a40
+   Override utilitas Tailwind hanya di .app-surface (topbar + isi halaman); sidebar
+   sudah gelap di kedua tema sehingga tidak disentuh.
+   -------------------------------------------------------------------------- */
+[data-bs-theme="dark"] {
+  color-scheme: dark;
+  --bs-body-bg: #121a2b;
+  --bs-body-color: #cbd5e1;
+  --bs-emphasis-color: #f1f5f9;
+  --bs-secondary-color: #94a3b8;
+  --bs-secondary-bg: #172136;
+  --bs-tertiary-bg: #172136;
+  --bs-border-color: #26324a;
+  --bs-border-color-translucent: rgba(148, 163, 184, 0.16);
+  --bs-link-color: #a5b4fc;
+  --bs-link-hover-color: #c7d2fe;
+  --bs-link-color-rgb: 165, 180, 252;
+  --bs-link-hover-color-rgb: 199, 210, 254;
+
+  --spark-line: #818cf8;
+  --spark-grid: #26324a;
+  --spark-fail: #fb7185;
+  --logo-tile: #f8fafc;
+  --logo-border: #33415c;
+}
+
+/* Latar & permukaan */
+[data-bs-theme="dark"] body { background-color: #0b1220 !important; }
+[data-bs-theme="dark"] .app-surface main .tw-bg-slate-50,
+[data-bs-theme="dark"] .modal .tw-bg-slate-50 { background-color: #172136 !important; }
+[data-bs-theme="dark"] .app-surface .tw-bg-white { background-color: #121a2b !important; }
+[data-bs-theme="dark"] .app-surface .tw-bg-white\/80 { background-color: rgba(18, 26, 43, 0.85) !important; }
+[data-bs-theme="dark"] .app-surface .tw-bg-slate-100 { background-color: #1f2a40 !important; }
+[data-bs-theme="dark"] .app-surface .tw-bg-slate-200 { background-color: #2a3650 !important; }
+[data-bs-theme="dark"] .app-surface .tw-bg-slate-300 { background-color: #33415c !important; }
+[data-bs-theme="dark"] .app-surface main .tw-bg-slate-900 { background-color: #070c17 !important; box-shadow: inset 0 0 0 1px #1f2a40; }
+[data-bs-theme="dark"] .app-surface .hover\:tw-bg-slate-50:hover { background-color: #1f2a40 !important; }
+
+/* Teks netral (makin tinggi angka, makin redup di tema gelap) */
+[data-bs-theme="dark"] .app-surface .tw-text-slate-900,
+[data-bs-theme="dark"] .app-surface .hover\:tw-text-slate-900:hover { color: #f1f5f9 !important; }
+[data-bs-theme="dark"] .app-surface .tw-text-slate-800 { color: #e2e8f0 !important; }
+[data-bs-theme="dark"] .app-surface .tw-text-slate-700 { color: #cbd5e1 !important; }
+[data-bs-theme="dark"] .app-surface .tw-text-slate-600 { color: #a8b4c7 !important; }
+[data-bs-theme="dark"] .app-surface .tw-text-slate-500 { color: #8b98ad !important; }
+[data-bs-theme="dark"] .app-surface .tw-text-slate-400 { color: #6b7891 !important; }
+
+/* Garis */
+[data-bs-theme="dark"] .app-surface .tw-border-slate-100,
+[data-bs-theme="dark"] .app-surface .tw-border-slate-200\/70 { border-color: #1c263a !important; }
+[data-bs-theme="dark"] .app-surface .tw-border-slate-200 { border-color: #26324a !important; }
+[data-bs-theme="dark"] .app-surface .tw-border-slate-300 { border-color: #33415c !important; }
+[data-bs-theme="dark"] .app-surface .tw-ring-slate-500\/20 { --tw-ring-color: rgba(148, 163, 184, 0.25) !important; }
+
+/* Warna merek */
+[data-bs-theme="dark"] .app-surface .tw-bg-brand-50 { background-color: #1e1b4b !important; }
+[data-bs-theme="dark"] .app-surface .tw-text-brand-600,
+[data-bs-theme="dark"] .app-surface .hover\:tw-text-brand-600:hover { color: #a5b4fc !important; }
+
+/* Warna status: latar redup + teks terang, label tetap ada di setiap badge */
+[data-bs-theme="dark"] .app-surface .tw-bg-emerald-50 { background-color: #0f2e26 !important; }
+[data-bs-theme="dark"] .app-surface .tw-text-emerald-700 { color: #6ee7b7 !important; }
+[data-bs-theme="dark"] .app-surface .tw-text-emerald-600 { color: #34d399 !important; }
+[data-bs-theme="dark"] .app-surface .tw-ring-emerald-600\/20 { --tw-ring-color: rgba(52, 211, 153, 0.3) !important; }
+
+[data-bs-theme="dark"] .app-surface .tw-bg-amber-50 { background-color: #33270f !important; }
+[data-bs-theme="dark"] .app-surface .tw-text-amber-700 { color: #fcd34d !important; }
+[data-bs-theme="dark"] .app-surface .tw-text-amber-600 { color: #fbbf24 !important; }
+[data-bs-theme="dark"] .app-surface .tw-ring-amber-600\/20 { --tw-ring-color: rgba(251, 191, 36, 0.3) !important; }
+
+[data-bs-theme="dark"] .app-surface .tw-bg-rose-50 { background-color: #3a1622 !important; }
+[data-bs-theme="dark"] .app-surface .tw-bg-rose-50\/50 { background-color: rgba(244, 63, 94, 0.07) !important; }
+[data-bs-theme="dark"] .app-surface .tw-border-rose-200 { border-color: rgba(251, 113, 133, 0.35) !important; }
+[data-bs-theme="dark"] .app-surface .tw-text-rose-700 { color: #fda4af !important; }
+[data-bs-theme="dark"] .app-surface .tw-text-rose-600 { color: #fb7185 !important; }
+[data-bs-theme="dark"] .app-surface .tw-ring-rose-600\/20 { --tw-ring-color: rgba(251, 113, 133, 0.3) !important; }
+
+[data-bs-theme="dark"] .app-surface .tw-bg-sky-50 { background-color: #0c2a3a !important; }
+[data-bs-theme="dark"] .app-surface .tw-text-sky-600 { color: #38bdf8 !important; }
+
+/* Komponen Bootstrap yang tidak ikut tema secara otomatis */
+[data-bs-theme="dark"] .btn-light {
+  --bs-btn-bg: #1f2a40; --bs-btn-border-color: #26324a; --bs-btn-color: #cbd5e1;
+  --bs-btn-hover-bg: #2a3650; --bs-btn-hover-border-color: #33415c; --bs-btn-hover-color: #f1f5f9;
+  --bs-btn-active-bg: #33415c; --bs-btn-active-border-color: #3f4d6a; --bs-btn-active-color: #f1f5f9;
+  --bs-btn-disabled-bg: #1f2a40; --bs-btn-disabled-border-color: #26324a; --bs-btn-disabled-color: #6b7891;
+}
+[data-bs-theme="dark"] .table > thead > tr > th { background: #172136; color: #8b98ad; }
+[data-bs-theme="dark"] .table { --bs-table-bg: transparent; --bs-table-hover-bg: rgba(148, 163, 184, 0.06); }
+[data-bs-theme="dark"] .form-control,
+[data-bs-theme="dark"] .form-select,
+[data-bs-theme="dark"] .input-group-text { background-color: #0f1729; border-color: #33415c; }
+[data-bs-theme="dark"] .form-control::placeholder { color: #6b7891; }
+[data-bs-theme="dark"] .toast { --bs-toast-bg: #1f2a40; }
+[data-bs-theme="dark"] .nav-pills { --bs-nav-pills-link-active-bg: #4f46e5; }
+
+/* Tombol tema di topbar */
+.theme-option.active { font-weight: 600; }
+.theme-option .bi-check2 { visibility: hidden; }
+.theme-option.active .bi-check2 { visibility: visible; }

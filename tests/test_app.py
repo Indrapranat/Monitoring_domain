@@ -21,6 +21,7 @@ from app import Domain, DomainHistory, Incident, app, db  # noqa: E402
 # Model prioritas: dilatih sekali dari data awal, file model ditulis ke folder sementara
 monitoring.INSTANCE_DIR = tempfile.mkdtemp(prefix='monitoring-test-')
 monitoring.PRIORITY_MODEL_FILE = os.path.join(monitoring.INSTANCE_DIR, 'priority_model.joblib')
+monitoring.logos.CACHE_DIR = os.path.join(monitoring.INSTANCE_DIR, 'logos')
 SEED_MODEL = monitoring.priority_engine.train(monitoring.priority_engine.load_seed_cases())
 
 OK = {'status_code': 200, 'response_time_ms': 300, 'error_type': 'none'}

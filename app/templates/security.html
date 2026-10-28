@@ -1,5 +1,5 @@
 {% extends '_app_base.html' %}
-{% from '_macros.html' import status_badge, rule_chip, card, card_header, priority_control %}
+{% from '_macros.html' import status_badge, rule_chip, card, card_header, priority_control, domain_logo %}
 
 {% block title %}Keamanan{% endblock %}
 {% block breadcrumb %}<span class="tw-text-sm tw-text-slate-500">Keamanan</span>{% endblock %}
@@ -53,7 +53,7 @@
               <td class="tw-tabular-nums tw-text-slate-600 tw-whitespace-nowrap">{{ e.first_seen.strftime('%d/%m %H:%M:%S') }}</td>
               <td class="tw-max-w-[10rem]">
                 <div class="tw-font-mono tw-text-xs tw-text-slate-800">{{ e.ip }}</div>
-                <a href="{{ url_for('domain_history', id=e.domain_id) }}" class="tw-block tw-truncate tw-text-xs tw-text-slate-500 tw-no-underline hover:tw-text-brand-600">{{ e.domain.nama | host }}</a>
+                <div class="tw-flex tw-items-center tw-gap-1.5 tw-min-w-0">{{ domain_logo(e.domain, 16) }}<a href="{{ url_for('domain_history', id=e.domain_id) }}" class="tw-truncate tw-text-xs tw-text-slate-500 tw-no-underline hover:tw-text-brand-600">{{ e.domain.nama | host }}</a></div>
               </td>
               <td class="tw-min-w-[18rem]">
                 <div class="tw-whitespace-nowrap">{{ rule_chip(e.rule_code) }} <span class="tw-text-slate-700">{{ e.cause.split(' ', 1)[1] if ' ' in e.cause else e.cause }}</span></div>

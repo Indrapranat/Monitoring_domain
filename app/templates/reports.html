@@ -1,5 +1,5 @@
 {% extends '_app_base.html' %}
-{% from '_macros.html' import rt, uptime_bar, card %}
+{% from '_macros.html' import rt, uptime_bar, card, domain_logo %}
 
 {% block title %}Laporan{% endblock %}
 {% block breadcrumb %}<span class="tw-text-sm tw-text-slate-500">Laporan</span>{% endblock %}
@@ -63,7 +63,7 @@
         {% for r in report %}
         <tr>
           <td class="tw-text-slate-400">{{ r.domain.nomor or '—' }}</td>
-          <td class="tw-max-w-[14rem]"><a href="{{ url_for('domain_history', id=r.domain.id) }}" class="tw-block tw-truncate tw-font-medium tw-text-slate-900 tw-no-underline hover:tw-text-brand-600">{{ r.domain.nama | host }}</a></td>
+          <td class="tw-max-w-[14rem]"><div class="tw-flex tw-items-center tw-gap-2 tw-min-w-0">{{ domain_logo(r.domain, 22) }}<a href="{{ url_for('domain_history', id=r.domain.id) }}" class="tw-truncate tw-font-medium tw-text-slate-900 tw-no-underline hover:tw-text-brand-600">{{ r.domain.nama | host }}</a></div></td>
           <td class="tw-text-end">{{ r.total }}</td>
           <td class="tw-text-end tw-text-emerald-700">{{ r.normal }}</td>
           <td class="tw-text-end tw-text-amber-700">{{ r.warning }}</td>

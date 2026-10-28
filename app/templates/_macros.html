@@ -54,6 +54,12 @@
   </div>
 {%- endmacro %}
 
+{# Logo resmi domain (dari cache server); jika tidak ada, inisial berwarna. Dekoratif: nama domain selalu tertulis di sebelahnya. #}
+{% macro domain_logo(domain, size=28) -%}
+  {%- set host = domain.nama | host -%}
+  <span class="domain-logo" style="--size: {{ size }}px; --hue: {{ (domain.id * 47) % 360 }}" data-initial="{{ host[:1] | upper }}"><img src="{{ url_for('domain_logo', id=domain.id) }}" alt="" loading="lazy" decoding="async" onerror="this.parentElement.classList.add('is-fallback'); this.remove()"></span>
+{%- endmacro %}
+
 {% macro severity_dot(status) -%}
   {% set color = SEVERITY_STYLE.get(status, ('slate', ''))[0] %}
   <span class="tw-inline-block tw-w-2 tw-h-2 tw-shrink-0 tw-rounded-full tw-bg-{{ color }}-500" aria-hidden="true"></span>

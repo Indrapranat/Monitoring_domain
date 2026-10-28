@@ -1,5 +1,5 @@
 {% extends '_app_base.html' %}
-{% from '_macros.html' import status_badge, rule_chip, card, priority_control %}
+{% from '_macros.html' import status_badge, rule_chip, card, priority_control, domain_logo %}
 
 {% block title %}Insiden{% endblock %}
 {% block breadcrumb %}<span class="tw-text-sm tw-text-slate-500">Insiden</span>{% endblock %}
@@ -30,7 +30,7 @@
         <tr>
           <td>{{ priority_control(inc, 'incident') }}</td>
           <td class="tw-max-w-[14rem]">
-            <a href="{{ url_for('domain_history', id=inc.domain_id) }}" class="tw-block tw-truncate tw-font-medium tw-text-slate-900 tw-no-underline hover:tw-text-brand-600">{{ inc.domain.nama | host }}</a>
+            <div class="tw-flex tw-items-center tw-gap-2 tw-min-w-0">{{ domain_logo(inc.domain, 22) }}<a href="{{ url_for('domain_history', id=inc.domain_id) }}" class="tw-truncate tw-font-medium tw-text-slate-900 tw-no-underline hover:tw-text-brand-600">{{ inc.domain.nama | host }}</a></div>
           </td>
           <td>{{ status_badge(inc.severity) }}</td>
           <td class="tw-min-w-[18rem] tw-text-slate-600">

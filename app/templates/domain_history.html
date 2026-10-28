@@ -1,5 +1,5 @@
 {% extends '_app_base.html' %}
-{% from '_macros.html' import status_badge, rt, rule_chip, card, card_header %}
+{% from '_macros.html' import status_badge, rt, rule_chip, card, card_header, domain_logo %}
 
 {% block title %}Riwayat {{ domain.nama | host }}{% endblock %}
 {% block breadcrumb %}
@@ -8,7 +8,7 @@
     <i class="bi bi-chevron-right tw-mx-1 tw-text-xs"></i> <span class="tw-text-slate-900">Riwayat</span>
   </nav>
 {% endblock %}
-{% block page_title %}<span class="tw-break-all">{{ domain.nama | host }}</span>{% endblock %}
+{% block page_title %}<span class="tw-inline-flex tw-items-center tw-gap-3">{{ domain_logo(domain, 40) }}<span class="tw-break-all">{{ domain.nama | host }}</span></span>{% endblock %}
 {% block page_subtitle %}{{ all_history | length }} pengecekan terakhir{% endblock %}
 {% block page_actions %}
   <a href="{{ domain.nama }}" target="_blank" rel="noopener" class="btn tw-bg-white tw-border tw-border-slate-200"><i class="bi bi-box-arrow-up-right me-1"></i>Buka situs</a>
@@ -148,7 +148,11 @@
 <script>
   const points = {{ chart_points | tojson }};
   const threshold = {{ slow_threshold | tojson }};
-  const INK = { muted: '#94a3b8', grid: '#f1f5f9', line: '#4f46e5', ref: '#d97706' };
+  // Warna grafik mengikuti tema (terang/gelap); diperbarui saat event "themechange"
+  const themeInk = () => document.documentElement.getAttribute('data-bs-theme') === 'dark'
+    ? { muted: '#8b98ad', grid: '#1c263a', axis: '#26324a', line: '#818cf8', fill: 'rgba(129, 140, 248, 0.12)', ref: '#fbbf24', refText: '#fcd34d', cross: '#33415c', surface: '#121a2b', tooltip: '#1f2a40' }
+    : { muted: '#94a3b8', grid: '#f1f5f9', axis: '#e2e8f0', line: '#4f46e5', fill: 'rgba(79, 70, 229, 0.07)', ref: '#d97706', refText: '#92400e', cross: '#cbd5e1', surface: '#ffffff', tooltip: '#0f172a' };
+  let INK = themeInk();
 
   // Garis ambang "lambat" (referensi dari aturan Warning)
   const thresholdLine = {
@@ -161,7 +165,7 @@
       ctx.save();
       ctx.strokeStyle = INK.ref; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]);
       ctx.beginPath(); ctx.moveTo(a.left, yPos); ctx.lineTo(a.right, yPos); ctx.stroke();
-      ctx.setLineDash([]); ctx.fillStyle = '#92400e'; ctx.font = '600 11px "Plus Jakarta Sans", sans-serif';
+      ctx.setLineDash([]); ctx.fillStyle = INK.refText; ctx.font = '600 11px "Plus Jakarta Sans", sans-serif';
       ctx.textAlign = 'right';
       ctx.fillText(`Ambang lambat ${threshold.toLocaleString('id-ID')} ms`, a.right - 4, yPos - 6);
       ctx.restore();
@@ -174,7 +178,7 @@
       const active = chart.tooltip?.getActiveElements();
       if (!active?.length) return;
       const { ctx, chartArea: a } = chart, x = active[0].element.x;
-      ctx.save(); ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 1;
+      ctx.save(); ctx.strokeStyle = INK.cross; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(x, a.top); ctx.lineTo(x, a.bottom); ctx.stroke(); ctx.restore();
     }
   };
@@ -190,7 +194,7 @@
   };
 
   const maxRt = Math.max(0, ...points.map(p => p.rt ?? 0));
-  new Chart(document.getElementById('rt-chart'), {
+  const chart = new Chart(document.getElementById('rt-chart'), {
     type: 'line',
     data: {
       labels: points.map(p => p.t),
@@ -203,8 +207,8 @@
           return v[i] != null && v[i - 1] == null && v[i + 1] == null ? 3 : 0;
         },
         pointBackgroundColor: INK.line, pointHoverRadius: 5, pointHitRadius: 12,
-        pointHoverBackgroundColor: INK.line, pointHoverBorderColor: '#fff', pointHoverBorderWidth: 2,
-        fill: { target: 'origin', above: 'rgba(79, 70, 229, 0.07)' },
+        pointHoverBackgroundColor: INK.line, pointHoverBorderColor: INK.surface, pointHoverBorderWidth: 2,
+        fill: { target: 'origin', above: INK.fill },
       }],
     },
     options: {
@@ -214,7 +218,7 @@
       plugins: {
         legend: { display: false },
         tooltip: {
-          backgroundColor: '#0f172a', padding: 10, cornerRadius: 8, displayColors: false,
+          backgroundColor: INK.tooltip, padding: 10, cornerRadius: 8, displayColors: false,
           titleFont: { family: 'Plus Jakarta Sans', weight: '600' }, bodyFont: { family: 'Plus Jakarta Sans' },
           callbacks: {
             label: c => `${c.parsed.y.toLocaleString('id-ID')} ms`,
@@ -226,7 +230,7 @@
         },
       },
       scales: {
-        x: { grid: { display: false }, border: { color: '#e2e8f0' },
+        x: { grid: { display: false }, border: { color: INK.axis },
              ticks: { color: INK.muted, maxRotation: 0, autoSkip: true, maxTicksLimit: 6, font: { size: 11 } } },
         y: { beginAtZero: true, suggestedMax: threshold ? Math.max(maxRt, threshold) * 1.1 : undefined,
              grid: { color: INK.grid }, border: { display: false },
@@ -234,6 +238,19 @@
       },
     },
     plugins: [thresholdLine, crosshair, alignStrip],
+  });
+
+  window.addEventListener('themechange', () => {
+    INK = themeInk();
+    const ds = chart.data.datasets[0], o = chart.options;
+    ds.borderColor = ds.pointBackgroundColor = ds.pointHoverBackgroundColor = INK.line;
+    ds.pointHoverBorderColor = INK.surface;
+    ds.fill.above = INK.fill;
+    o.plugins.tooltip.backgroundColor = INK.tooltip;
+    o.scales.x.border.color = INK.axis;
+    o.scales.x.ticks.color = o.scales.y.ticks.color = INK.muted;
+    o.scales.y.grid.color = INK.grid;
+    chart.update('none');
   });
 </script>
 {% endif %}

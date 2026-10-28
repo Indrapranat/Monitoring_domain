@@ -1,5 +1,5 @@
 {% extends '_app_base.html' %}
-{% from '_macros.html' import status_badge %}
+{% from '_macros.html' import status_badge, domain_logo %}
 
 {% block title %}Edit Domain{% endblock %}
 {% block breadcrumb %}
@@ -8,7 +8,7 @@
     <i class="bi bi-chevron-right tw-mx-1 tw-text-xs"></i> <span class="tw-text-slate-900">Edit Domain</span>
   </nav>
 {% endblock %}
-{% block page_title %}<span class="tw-break-all">{{ domain.nama | host }}</span>{% endblock %}
+{% block page_title %}<span class="tw-inline-flex tw-items-center tw-gap-3">{{ domain_logo(domain, 40) }}<span class="tw-break-all">{{ domain.nama | host }}</span></span>{% endblock %}
 {% block page_subtitle %}Status saat ini: {{ status_badge(domain.status) }}{% endblock %}
 
 {% block content %}

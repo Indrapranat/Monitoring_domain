@@ -24,6 +24,7 @@ import time
 from functools import wraps
 from dotenv import load_dotenv
 
+import logos
 import priority as priority_engine
 import rules as rule_engine
 import security
@@ -1032,9 +1033,29 @@ def api_live():
                 'since': incident.started_at.strftime('%d/%m %H:%M'), 'duration': format_duration(incident.duration),
             } if incident else None,
             'history_url': url_for('domain_history', id=d.id),
+            'logo_url': url_for('domain_logo', id=d.id),
         })
     return jsonify(domains=domains, interval=CHECK_INTERVAL_SECONDS, next_check_in=seconds_until_next_check(),
                    server_time=now.strftime('%H:%M:%S'))
+
+
+@app.route('/domains/<int:id>/logo')
+@login_required
+def domain_logo(id):
+    """Logo resmi domain dari cache lokal (diambil dari situsnya bila belum ada). 404 = pakai inisial."""
+    domain = db.get_or_404(Domain, id)
+    state, data, content_type = logos.cached_logo(id)
+    if state is None:
+        logos.refresh_logo(id, domain.nama)
+        state, data, content_type = logos.cached_logo(id)
+    if state != 'ok':
+        return '', 404
+    response = Response(data, mimetype=content_type)
+    response.headers['Cache-Control'] = 'private, max-age=86400'
+    # File dari situs luar: cegah dieksekusi sebagai halaman (mis. SVG berisi script)
+    response.headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    return response
 
 
 @app.route('/domains/<int:id>/check', methods=['POST'])
@@ -1121,6 +1142,7 @@ def add_domain():
         db.session.flush()  # dapatkan id sebelum mencatat riwayat
         severity = record_check(new_domain, probe(domain_name), load_rules())
         db.session.commit()
+        threading.Thread(target=logos.refresh_logo, args=(new_domain.id, domain_name), daemon=True).start()
 
         flash(f"Domain {display_host(domain_name)} ditambahkan dengan status {severity}.", "success")
         return redirect(url_for('dashboard'))
@@ -1144,6 +1166,8 @@ def edit_domain(id):
             flash("URL tidak valid atau sudah dipakai domain lain.", "error")
             return redirect(url_for('edit_domain', id=id))
 
+        if new_url != domain.nama:
+            logos.forget_logo(domain.id)  # logo diambil ulang dari URL baru
         domain.nama = new_url
         record_check(domain, probe(new_url), load_rules())
         db.session.commit()
@@ -1162,6 +1186,7 @@ def delete_domain(id):
         return '', 404
 
     try:
+        logos.forget_logo(id)
         for model in (DomainHistory, Incident, AccessLog, SecurityEvent):
             model.query.filter_by(domain_id=id).delete()
         db.session.delete(domain)

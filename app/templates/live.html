@@ -67,6 +67,9 @@
 
   let snapshot = {}, fetchedAt = Date.now(), nextCheckIn = null, interval = 60, data = [];
 
+  // Logo resmi domain; jika gagal dimuat, inisial berwarna (gaya .domain-logo di admin.css)
+  const logo = d => `<span class="domain-logo" style="--size:44px;--hue:${(d.id * 47) % 360}" data-initial="${esc(d.name.charAt(0).toUpperCase())}"><img src="${esc(d.logo_url)}" alt="" decoding="async" onerror="this.parentElement.classList.add('is-fallback');this.remove()"></span>`;
+
   // Grafik mini waktu respons: satu garis, celah = cek gagal (ditandai titik merah di dasar)
   function sparkline(history) {
     const W = 300, H = 56, pad = 4, n = Math.max(history.length, 2);
@@ -80,12 +83,12 @@
     });
     if (current.length) segments.push(current);
     const lines = segments.map(s => s.length > 1
-      ? `<polyline points="${s.join(' ')}" fill="none" stroke="#4f46e5" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`
-      : `<circle cx="${s[0].split(',')[0]}" cy="${s[0].split(',')[1]}" r="2.5" fill="#4f46e5"/>`).join('');
-    const failures = history.map((h, i) => h.ms == null ? `<circle cx="${x(i).toFixed(1)}" cy="${H - pad}" r="2.5" fill="#e11d48"/>` : '').join('');
+      ? `<polyline points="${s.join(' ')}" fill="none" style="stroke:var(--spark-line)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`
+      : `<circle cx="${s[0].split(',')[0]}" cy="${s[0].split(',')[1]}" r="2.5" style="fill:var(--spark-line)"/>`).join('');
+    const failures = history.map((h, i) => h.ms == null ? `<circle cx="${x(i).toFixed(1)}" cy="${H - pad}" r="2.5" style="fill:var(--spark-fail)"/>` : '').join('');
     const hits = history.map((h, i) => `<rect x="${(x(i) - W / n / 2).toFixed(1)}" y="0" width="${(W / n).toFixed(1)}" height="${H}" fill="transparent"><title>${esc(h.t)} · ${esc(h.status)} · HTTP ${esc(h.http)} · ${h.ms == null ? 'tanpa respons' : fmtMs(h.ms) + ' ms'}</title></rect>`).join('');
     return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="tw-block tw-w-full tw-h-14" role="img" aria-label="Grafik waktu respons ${history.length} pengecekan terakhir">
-      <line x1="0" y1="${H - pad}" x2="${W}" y2="${H - pad}" stroke="#e2e8f0" stroke-width="1"/>${lines}${failures}${hits}</svg>`;
+      <line x1="0" y1="${H - pad}" x2="${W}" y2="${H - pad}" style="stroke:var(--spark-grid)" stroke-width="1"/>${lines}${failures}${hits}</svg>`;
   }
 
   function strip(history) {
@@ -100,22 +103,23 @@
     return `
     <div class="col-md-6 col-xxl-4" data-id="${d.id}">
       <article class="tw-h-full tw-flex tw-flex-col tw-rounded-2xl tw-border tw-border-slate-200 tw-border-t-4 tw-border-t-${st.color}-500 tw-bg-white tw-transition-shadow ${changed ? 'tw-ring-4 tw-ring-' + st.color + '-300' : ''}">
-        <header class="tw-flex tw-items-start tw-justify-between tw-gap-3 tw-p-5 tw-pb-3">
-          <div class="tw-min-w-0">
+        <header class="tw-flex tw-items-center tw-gap-3 tw-p-5 tw-pb-3">
+          ${logo(d)}
+          <div class="tw-min-w-0 tw-flex-1">
             <a href="${esc(d.url)}" target="_blank" rel="noopener" class="tw-block tw-truncate tw-text-lg tw-font-bold tw-text-slate-900 tw-no-underline hover:tw-text-brand-600" title="${esc(d.url)}">${esc(d.name)} <i class="bi bi-box-arrow-up-right tw-text-xs tw-text-slate-400"></i></a>
             <div class="tw-text-xs tw-text-slate-500">dicek <span class="js-ago" data-ago="${d.checked_ago ?? ''}">${fmtAgo(d.checked_ago == null ? null : d.checked_ago + elapsed)}</span>${d.checked_at ? ' · ' + esc(d.checked_at) : ''}</div>
           </div>
-          <div class="tw-shrink-0 tw-text-right">
-            <span class="tw-inline-flex tw-items-center tw-gap-1.5 tw-rounded-full tw-bg-${st.color}-50 tw-px-3 tw-py-1.5 tw-text-sm tw-font-bold tw-text-${st.color}-700 tw-ring-1 tw-ring-inset tw-ring-${st.color}-600/20">
-              <i class="bi ${st.icon}"></i>${esc(d.status)}
-            </span>
-            <div class="tw-mt-1 tw-text-xs tw-text-slate-500">${esc(RULE_TEXT[d.rule] || st.text)}</div>
-          </div>
         </header>
+        <div class="tw-flex tw-flex-wrap tw-items-center tw-gap-2 tw-px-5 tw-pb-4">
+          <span class="tw-inline-flex tw-items-center tw-gap-1.5 tw-rounded-full tw-bg-${st.color}-50 tw-px-3 tw-py-1 tw-text-sm tw-font-bold tw-text-${st.color}-700 tw-ring-1 tw-ring-inset tw-ring-${st.color}-600/20">
+            <i class="bi ${st.icon}"></i>${esc(d.status)}
+          </span>
+          <span class="tw-text-sm tw-text-slate-600">${esc(RULE_TEXT[d.rule] || st.text)}</span>
+        </div>
 
         <dl class="tw-grid tw-grid-cols-3 tw-gap-2 tw-px-5 tw-m-0">
           <div><dt class="tw-text-xs tw-font-normal tw-text-slate-500">Respons</dt><dd class="tw-m-0 tw-text-xl tw-font-bold tw-tabular-nums tw-text-slate-900">${fmtMs(d.response_ms)}<span class="tw-text-xs tw-font-medium tw-text-slate-500">${d.response_ms == null ? '' : ' ms'}</span></dd></div>
-          <div><dt class="tw-text-xs tw-font-normal tw-text-slate-500">HTTP</dt><dd class="tw-m-0 tw-text-xl tw-font-bold tw-text-slate-900 tw-truncate" title="${esc(d.http)}">${esc(d.http || '—')}</dd></div>
+          <div><dt class="tw-text-xs tw-font-normal tw-text-slate-500">HTTP</dt><dd class="tw-m-0 ${String(d.http || '').length > 5 ? 'tw-text-sm tw-leading-7' : 'tw-text-xl'} tw-font-bold tw-text-slate-900 tw-truncate" title="${esc(d.http)}">${esc(d.http || '—')}</dd></div>
           <div><dt class="tw-text-xs tw-font-normal tw-text-slate-500">Uptime 24 jam</dt><dd class="tw-m-0 tw-text-xl tw-font-bold tw-tabular-nums tw-text-slate-900">${d.uptime == null ? '—' : d.uptime + '%'}</dd></div>
         </dl>
 
