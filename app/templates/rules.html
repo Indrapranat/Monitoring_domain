@@ -1,0 +1,130 @@
+{% extends '_app_base.html' %}
+{% from '_macros.html' import status_badge, rule_chip, card, card_header %}
+
+{% block title %}Aturan{% endblock %}
+{% block breadcrumb %}<span class="tw-text-sm tw-text-slate-500">Aturan (Rule)</span>{% endblock %}
+{% block page_title %}Basis Aturan{% endblock %}
+{% block page_subtitle %}Aturan IF-THEN untuk mengklasifikasikan setiap hasil pengecekan menjadi Normal, Warning, atau Critical.{% endblock %}
+{% block page_actions %}
+  <form method="POST" action="{{ url_for('rules_reset') }}" data-confirm="Hapus semua aturan dan kembalikan ke bawaan R01–R05 dan S01–S04?">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="btn tw-bg-white tw-border tw-border-slate-200"><i class="bi bi-arrow-counterclockwise me-1"></i>Kembalikan bawaan</button>
+  </form>
+{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+  <div class="col-xl-8">
+    {% macro rule_list(rules, empty_text) %}
+      <ul class="tw-list-none tw-m-0 tw-p-0">
+        {% for rule in rules %}
+        <li class="tw-flex tw-flex-col sm:tw-flex-row tw-gap-3 tw-border-b tw-border-slate-100 tw-px-5 tw-py-4 last:tw-border-0 {{ '' if rule.enabled else 'tw-opacity-50' }}">
+          <div class="tw-min-w-0 tw-flex-1">
+            <div class="tw-flex tw-flex-wrap tw-items-center tw-gap-2">
+              {{ rule_chip(rule.code) }}
+              <span class="tw-font-semibold tw-text-slate-900">{{ rule.name }}</span>
+              {% if not rule.enabled %}<span class="tw-text-xs tw-text-slate-500">(nonaktif)</span>{% endif %}
+            </div>
+            <div class="tw-mt-2 tw-rounded-lg tw-bg-slate-50 tw-px-3 tw-py-2 tw-font-mono tw-text-xs tw-leading-relaxed tw-text-slate-700">
+              {% for c in rule.condition_list %}
+                <div><span class="tw-font-semibold tw-text-brand-600">{{ 'IF' if loop.first else 'AND' }}</span> {{ describe(c) }}</div>
+              {% endfor %}
+              <div><span class="tw-font-semibold tw-text-brand-600">THEN</span> {{ rule.severity }}</div>
+            </div>
+            {% if rule.description %}<p class="tw-m-0 tw-mt-2 tw-text-xs tw-text-slate-500">{{ rule.description }}</p>{% endif %}
+          </div>
+          <div class="tw-flex sm:tw-flex-col tw-items-start sm:tw-items-end tw-gap-2 tw-shrink-0">
+            {{ status_badge(rule.severity) }}
+            <span class="tw-text-xs tw-text-slate-400">prioritas {{ rule.priority }}</span>
+            <div class="tw-flex tw-gap-1">
+              <form method="POST" action="{{ url_for('rule_toggle', id=rule.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="btn btn-sm btn-light" title="{{ 'Nonaktifkan' if rule.enabled else 'Aktifkan' }}" aria-label="{{ 'Nonaktifkan' if rule.enabled else 'Aktifkan' }} {{ rule.code }}">
+                  <i class="bi {{ 'bi-toggle-on tw-text-emerald-600' if rule.enabled else 'bi-toggle-off' }}"></i>
+                </button>
+              </form>
+              <a href="{{ url_for('rule_form', id=rule.id) }}" class="btn btn-sm btn-light" title="Edit" aria-label="Edit {{ rule.code }}"><i class="bi bi-pencil"></i></a>
+              <form method="POST" action="{{ url_for('rule_delete', id=rule.id) }}" data-confirm="Hapus aturan {{ rule.code }}?">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="btn btn-sm btn-light tw-text-rose-600" title="Hapus" aria-label="Hapus {{ rule.code }}"><i class="bi bi-trash"></i></button>
+              </form>
+            </div>
+          </div>
+        </li>
+        {% else %}
+        <li class="tw-p-8 tw-text-center tw-text-sm tw-text-slate-500">{{ empty_text }}</li>
+        {% endfor %}
+      </ul>
+    {% endmacro %}
+
+    {% call card() %}
+      {% call card_header('Aturan ketersediaan', 'Dari pengecekan HTTP. Jika beberapa cocok: tingkat paling parah menang, lalu prioritas terkecil.') %}
+        <a href="{{ url_for('rule_form', category='availability') }}" class="btn btn-sm btn-light"><i class="bi bi-plus-lg"></i> Tambah</a>
+      {% endcall %}
+      {{ rule_list(rules, 'Belum ada aturan. Semua pengecekan akan diklasifikasikan sebagai Warning.') }}
+    {% endcall %}
+
+    <div class="tw-mt-6">
+    {% call card() %}
+      {% call card_header('Aturan keamanan', 'Dari access log (log agent), dihitung per IP. Semua aturan yang cocok dilaporkan sebagai indikasi serangan.') %}
+        <a href="{{ url_for('rule_form', category='security') }}" class="btn btn-sm btn-light"><i class="bi bi-plus-lg"></i> Tambah</a>
+      {% endcall %}
+      {{ rule_list(security_rules, 'Belum ada aturan keamanan. Deteksi serangan tidak aktif.') }}
+    {% endcall %}
+    </div>
+  </div>
+
+  <!-- Simulator -->
+  <div class="col-xl-4">
+    {% call card('tw-sticky tw-top-24') %}
+      {{ card_header('Simulator aturan ketersediaan', 'Uji fakta tanpa melakukan request sungguhan.') }}
+      <form method="GET" action="{{ url_for('rules_page') }}" class="tw-p-5">
+        <input type="hidden" name="simulate" value="1">
+        {% set f = simulation.facts if simulation else {} %}
+        <div class="mb-3">
+          <label class="form-label tw-text-sm tw-font-semibold" for="sim_error">Jenis error</label>
+          <select class="form-select" id="sim_error" name="sim_error">
+            {% for key, label in error_types.items() %}
+            <option value="{{ key }}" {{ 'selected' if f.get('error_type') == key }}>{{ label }}</option>
+            {% endfor %}
+          </select>
+          <div class="form-text">Pilih selain "Tidak ada error" untuk mensimulasikan request yang gagal.</div>
+        </div>
+        <div class="row g-2 mb-4">
+          <div class="col-6">
+            <label class="form-label tw-text-sm tw-font-semibold" for="sim_code">Kode HTTP</label>
+            <input class="form-control" id="sim_code" name="sim_code" inputmode="numeric" placeholder="200" value="{{ request.args.get('sim_code', '') }}">
+          </div>
+          <div class="col-6">
+            <label class="form-label tw-text-sm tw-font-semibold" for="sim_rt">Respons (ms)</label>
+            <input class="form-control" id="sim_rt" name="sim_rt" inputmode="numeric" placeholder="450" value="{{ request.args.get('sim_rt', '') }}">
+          </div>
+        </div>
+        <button class="btn btn-primary w-100 tw-font-semibold"><i class="bi bi-play-fill me-1"></i>Jalankan inferensi</button>
+      </form>
+
+      {% if simulation %}
+      {% set result = simulation.result %}
+      <div class="tw-border-t tw-border-slate-200 tw-p-5">
+        <div class="tw-text-xs tw-font-semibold tw-uppercase tw-tracking-wide tw-text-slate-500">Kesimpulan</div>
+        <div class="tw-mt-2 tw-flex tw-items-center tw-gap-2">
+          {{ status_badge(result.severity) }}
+          <span class="tw-text-sm tw-text-slate-700">{{ (result.rule.code ~ ' ' ~ result.rule.name) if result.rule else 'Tidak ada aturan yang cocok (bawaan Warning)' }}</span>
+        </div>
+        <div class="tw-mt-4 tw-text-xs tw-font-semibold tw-uppercase tw-tracking-wide tw-text-slate-500">Aturan yang cocok ({{ result.matched | length }})</div>
+        <ul class="tw-list-none tw-m-0 tw-mt-2 tw-space-y-1 tw-p-0 tw-text-sm">
+          {% for r in result.matched %}
+          <li class="tw-flex tw-items-center tw-gap-2">
+            <i class="bi {{ 'bi-check-circle-fill tw-text-brand-600' if result.rule and r.code == result.rule.code else 'bi-circle tw-text-slate-300' }}"></i>
+            {{ rule_chip(r.code) }} {{ r.name }} <span class="tw-text-slate-400">→ {{ r.severity }}</span>
+          </li>
+          {% else %}
+          <li class="tw-text-slate-500">—</li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
+    {% endcall %}
+  </div>
+</div>
+{% endblock %}

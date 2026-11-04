@@ -1,0 +1,190 @@
+{# Layout halaman setelah login: sidebar + topbar. Gaya mengikuti landing page. #}
+{% set nav = [
+  ('Pemantauan', [
+    ('live', 'bi-broadcast', 'Monitor Langsung', ('live',)),
+    ('dashboard', 'bi-grid-1x2', 'Ringkasan', ('dashboard', 'domain_history', 'edit_domain')),
+    ('incidents', 'bi-exclamation-octagon', 'Insiden', ('incidents',)),
+    ('security_events', 'bi-shield-exclamation', 'Keamanan', ('security_events',)),
+    ('reports', 'bi-file-earmark-bar-graph', 'Laporan', ('reports',)),
+  ]),
+  ('Pengaturan', [
+    ('rules_page', 'bi-diagram-3', 'Aturan (Rule)', ('rules_page', 'rule_form')),
+    ('crs_rules', 'bi-shield-check', 'Rule OWASP CRS', ('crs_rules',)),
+    ('priority_page', 'bi-cpu', 'Prioritas (ML)', ('priority_page',)),
+    ('add_domain', 'bi-plus-circle', 'Tambah Domain', ('add_domain',)),
+    ('add_user', 'bi-people', 'Admin', ('add_user',)),
+  ]),
+] %}
+{% macro sidebar_nav() -%}
+  <a href="{{ url_for('landing') }}" class="tw-flex tw-items-center tw-gap-2 tw-px-2 tw-text-lg tw-font-bold tw-text-white tw-no-underline">
+    <span class="tw-grid tw-place-items-center tw-w-9 tw-h-9 tw-shrink-0 tw-rounded-lg tw-bg-brand-500"><i class="bi bi-activity"></i></span>
+    Monitoring Domain
+  </a>
+  {% for section, items in nav %}
+  <p class="tw-mt-7 tw-mb-2 tw-px-3 tw-text-[11px] tw-font-semibold tw-uppercase tw-tracking-wider tw-text-slate-500">{{ section }}</p>
+  <ul class="tw-list-none tw-m-0 tw-p-0 tw-space-y-1">
+    {% for endpoint, icon, label, endpoints in items %}
+    {% set active = request.endpoint in endpoints %}
+    <li>
+      <a href="{{ url_for(endpoint) }}" {% if active %}aria-current="page"{% endif %}
+         class="tw-flex tw-items-center tw-gap-3 tw-rounded-lg tw-px-3 tw-py-2 tw-text-sm tw-font-medium tw-no-underline tw-transition
+                {{ 'tw-bg-white/10 tw-text-white' if active else 'tw-text-slate-400 hover:tw-bg-white/5 hover:tw-text-white' }}">
+        <i class="bi {{ icon }} tw-text-base"></i>{{ label }}
+        {% set badge = open_incident_count if endpoint == 'incidents' else (security_event_count if endpoint == 'security_events' else 0) %}
+        {% if badge %}
+        <span class="tw-ml-auto tw-rounded-full tw-bg-rose-500 tw-px-2 tw-text-xs tw-font-bold tw-text-white">{{ badge }}</span>
+        {% endif %}
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endfor %}
+  <div class="tw-mt-auto tw-rounded-xl tw-border tw-border-white/10 tw-bg-white/5 tw-p-4">
+    <div class="tw-flex tw-items-center tw-gap-2 tw-text-sm tw-font-semibold tw-text-white">
+      <span class="pulse-dot tw-w-2 tw-h-2 tw-rounded-full tw-bg-emerald-400"></span> Monitoring aktif
+    </div>
+    <p class="tw-m-0 tw-mt-1 tw-text-xs tw-text-slate-400">
+      Cek tiap {{ check_interval }} detik · insiden dibuka setelah {{ confirm_checks }}× gagal berturut-turut.
+    </p>
+  </div>
+{%- endmacro %}
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <script>
+    // Pasang tema sebelum halaman digambar agar tidak berkedip. Pilihan: light / dark / system.
+    (function () {
+      var pref = 'system';
+      try { pref = localStorage.getItem('theme') || 'system'; } catch (e) {}
+      var dark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.setAttribute('data-bs-theme', dark ? 'dark' : 'light');
+      document.documentElement.dataset.themePref = pref;
+    })();
+  </script>
+  {% include '_head.html' %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/admin.css') }}">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>{% block title %}Dashboard{% endblock %} — Monitoring Domain</title>
+</head>
+<body class="tw-bg-slate-50 tw-text-slate-700 tw-antialiased">
+
+<!-- Sidebar desktop -->
+<aside class="tw-hidden lg:tw-flex tw-fixed tw-inset-y-0 tw-left-0 tw-w-64 tw-flex-col tw-overflow-y-auto tw-bg-slate-950 tw-p-5">
+  {{ sidebar_nav() }}
+</aside>
+
+<!-- Sidebar mobile (offcanvas) -->
+<div class="offcanvas offcanvas-start tw-w-64 tw-bg-slate-950" tabindex="-1" id="sidebarMobile" aria-label="Menu">
+  <div class="offcanvas-body tw-flex tw-flex-col tw-p-5">{{ sidebar_nav() }}</div>
+</div>
+
+<div class="app-surface lg:tw-pl-64">
+  <!-- Topbar -->
+  <header class="tw-sticky tw-top-0 tw-z-20 tw-flex tw-h-16 tw-items-center tw-gap-3 tw-border-b tw-border-slate-200 tw-bg-white/80 tw-px-4 sm:tw-px-8 tw-backdrop-blur">
+    <button class="btn btn-light lg:tw-hidden" type="button" data-bs-toggle="offcanvas" data-bs-target="#sidebarMobile" aria-label="Buka menu">
+      <i class="bi bi-list"></i>
+    </button>
+    <div class="tw-min-w-0">
+      {% block breadcrumb %}{% endblock %}
+    </div>
+    <div class="tw-ml-auto dropdown">
+      <button class="btn tw-grid tw-place-items-center tw-w-10 tw-h-10 tw-rounded-full tw-border tw-border-slate-200 tw-text-slate-600" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Pilih tema tampilan" title="Tema tampilan">
+        <i class="bi bi-sun js-theme-icon"></i>
+      </button>
+      <ul class="dropdown-menu dropdown-menu-end tw-shadow-lg">
+        <li><h6 class="dropdown-header">Tema tampilan</h6></li>
+        <li><button class="dropdown-item theme-option tw-flex tw-items-center tw-gap-2" data-theme="light"><i class="bi bi-sun"></i>Terang<i class="bi bi-check2 tw-ml-auto"></i></button></li>
+        <li><button class="dropdown-item theme-option tw-flex tw-items-center tw-gap-2" data-theme="dark"><i class="bi bi-moon-stars"></i>Gelap<i class="bi bi-check2 tw-ml-auto"></i></button></li>
+        <li><button class="dropdown-item theme-option tw-flex tw-items-center tw-gap-2" data-theme="system"><i class="bi bi-circle-half"></i>Ikuti sistem<i class="bi bi-check2 tw-ml-auto"></i></button></li>
+      </ul>
+    </div>
+    <div class="dropdown">
+      <button class="btn tw-flex tw-items-center tw-gap-2 tw-rounded-full tw-border tw-border-slate-200 tw-py-1 tw-pl-1 tw-pr-3" data-bs-toggle="dropdown" aria-expanded="false">
+        <span class="tw-grid tw-place-items-center tw-w-8 tw-h-8 tw-rounded-full tw-bg-brand-600 tw-text-sm tw-font-bold tw-text-white">
+          {{ session['username'][:1] | upper }}
+        </span>
+        <span class="d-none d-sm-inline tw-text-sm tw-font-medium">{{ session['username'] }}</span>
+        <i class="bi bi-chevron-down tw-text-xs"></i>
+      </button>
+      <ul class="dropdown-menu dropdown-menu-end tw-shadow-lg tw-border-slate-200">
+        <li><h6 class="dropdown-header">Telegram</h6></li>
+        <li>
+          <form method="POST" action="{{ url_for('test_telegram') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="dropdown-item"><i class="bi bi-send me-2"></i>Kirim pesan uji</button>
+          </form>
+        </li>
+        <li>
+          <form method="POST" action="{{ url_for('test_status_report') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="dropdown-item"><i class="bi bi-file-text me-2"></i>Kirim laporan status</button>
+          </form>
+        </li>
+        <li><hr class="dropdown-divider"></li>
+        <li><a class="dropdown-item" href="{{ url_for('landing') }}"><i class="bi bi-house me-2"></i>Beranda</a></li>
+        <li><a class="dropdown-item text-danger" href="{{ url_for('logout') }}"><i class="bi bi-box-arrow-right me-2"></i>Keluar</a></li>
+      </ul>
+    </div>
+  </header>
+
+  <main class="tw-px-4 tw-py-8 sm:tw-px-8">
+    <div class="tw-mb-8 tw-flex tw-flex-col sm:tw-flex-row sm:tw-items-end tw-justify-between tw-gap-4">
+      <div class="tw-min-w-0">
+        <h1 class="tw-m-0 tw-text-2xl tw-font-bold tw-text-slate-900">{% block page_title %}{% endblock %}</h1>
+        <p class="tw-m-0 tw-mt-1 tw-text-sm tw-text-slate-500">{% block page_subtitle %}{% endblock %}</p>
+      </div>
+      <div class="tw-flex tw-flex-wrap tw-gap-2">{% block page_actions %}{% endblock %}</div>
+    </div>
+    {% block content %}{% endblock %}
+  </main>
+</div>
+
+<!-- Flash message sebagai toast -->
+<div class="toast-container position-fixed bottom-0 end-0 p-3">
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for category, message in messages %}
+    {% set ok = category != 'error' %}
+    <div class="toast align-items-center border-0 tw-shadow-lg" role="status" data-bs-delay="5000">
+      <div class="d-flex">
+        <div class="toast-body tw-flex tw-items-center tw-gap-2 tw-text-sm">
+          <i class="bi {{ 'bi-check-circle-fill tw-text-emerald-500' if ok else 'bi-exclamation-circle-fill tw-text-rose-500' }}"></i>{{ message }}
+        </div>
+        <button type="button" class="btn-close me-2 m-auto" data-bs-dismiss="toast" aria-label="Tutup"></button>
+      </div>
+    </div>
+    {% endfor %}
+  {% endwith %}
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+  const CSRF_TOKEN = document.querySelector('meta[name="csrf-token"]').content;
+  document.querySelectorAll('.toast').forEach(el => bootstrap.Toast.getOrCreateInstance(el).show());
+  // Tema tampilan: simpan pilihan, terapkan, beri tahu komponen lain (mis. grafik) lewat event "themechange"
+  const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
+  function applyTheme(pref) {
+    const dark = pref === 'dark' || (pref === 'system' && systemDark.matches);
+    document.documentElement.setAttribute('data-bs-theme', dark ? 'dark' : 'light');
+    document.documentElement.dataset.themePref = pref;
+    document.querySelectorAll('.theme-option').forEach(b => b.classList.toggle('active', b.dataset.theme === pref));
+    document.querySelectorAll('.js-theme-icon').forEach(i =>
+      i.className = 'bi js-theme-icon ' + (pref === 'system' ? 'bi-circle-half' : dark ? 'bi-moon-stars' : 'bi-sun'));
+    window.dispatchEvent(new CustomEvent('themechange', { detail: { dark } }));
+  }
+  document.querySelectorAll('.theme-option').forEach(b => b.addEventListener('click', () => {
+    try { localStorage.setItem('theme', b.dataset.theme); } catch (e) {}
+    applyTheme(b.dataset.theme);
+  }));
+  systemDark.addEventListener('change', () => {
+    if (document.documentElement.dataset.themePref === 'system') applyTheme('system');
+  });
+  applyTheme(document.documentElement.dataset.themePref || 'system');
+
+  // Konfirmasi untuk form berbahaya: <form data-confirm="...">
+  document.querySelectorAll('form[data-confirm]').forEach(f => f.addEventListener('submit', e => {
+    if (!confirm(f.dataset.confirm)) e.preventDefault();
+  }));
+</script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

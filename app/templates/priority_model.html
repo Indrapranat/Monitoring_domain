@@ -1,0 +1,188 @@
+{% extends '_app_base.html' %}
+{% from '_macros.html' import card, card_header, priority_badge %}
+
+{% block title %}Prioritas (ML){% endblock %}
+{% block breadcrumb %}<span class="tw-text-sm tw-text-slate-500">Prioritas (ML)</span>{% endblock %}
+{% block page_title %}Prioritas Penanganan · Machine Learning{% endblock %}
+{% block page_subtitle %}Rule mendeteksi masalah; Decision Tree menilai seberapa mendesak penanganannya.{% endblock %}
+{% block page_actions %}
+  <form method="POST" action="{{ url_for('priority_retrain') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="btn btn-primary tw-font-semibold"><i class="bi bi-arrow-repeat me-1"></i>Latih ulang model</button>
+  </form>
+{% endblock %}
+
+{% block content %}
+<div class="row g-4 tw-mb-8">
+  {% set tiles = [
+    ('Akurasi validasi silang', ((info.cv_accuracy * 100) | round(1) ~ '%') if info.cv_accuracy is not none else '—', '5-fold, gabungan 8 jenis'),
+    ('Data latih', info.n_seed + info.n_admin, info.n_seed ~ ' data awal + ' ~ info.n_admin ~ ' koreksi admin'),
+    ('Model', (info.per_kind | length) ~ ' pohon', 'kedalaman maks. ' ~ info.max_depth ~ ' · ' ~ info.leaves ~ ' daun'),
+    ('Dilatih', info.trained_at.split(' ')[0] if info.trained_at else '—', (info.trained_at.split(' ')[1] if info.trained_at else '') ~ ' · scikit-learn ' ~ info.sklearn),
+  ] %}
+  {% for label, value, hint in tiles %}
+  <div class="col-6 col-xl-3">
+    <div class="tw-h-full tw-rounded-2xl tw-border tw-border-slate-200 tw-bg-white tw-p-5">
+      <div class="tw-text-sm tw-text-slate-500">{{ label }}</div>
+      <div class="tw-mt-2 tw-text-2xl tw-font-bold tw-tabular-nums tw-text-slate-900">{{ value }}</div>
+      <div class="tw-mt-1 tw-text-xs tw-text-slate-400">{{ hint }}</div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+
+<!-- Cara kerja -->
+<div class="row g-4 tw-mb-8">
+  {% set steps = [
+    ('bi-diagram-3', 'Rule mendeteksi', 'Aturan R01–R04 dan S01–S04 (termasuk OWASP CRS) menemukan masalah.'),
+    ('bi-cpu', 'Decision Tree menilai', 'Pohon untuk jenis masalah itu memakai durasi, jumlah request, pengulangan, respons server, dan jumlah rule CRS.'),
+    ('bi-lightning-charge', 'Prioritas + saran', 'P1 tangani sekarang, P2 segera periksa, P3 pantau — disertai rekomendasi tindakan di dashboard dan Telegram.'),
+    ('bi-person-check', 'Admin mengoreksi', 'Koreksi prioritas menjadi data latih (bobot 3×). Latih ulang agar model belajar dari koreksi.'),
+  ] %}
+  {% for icon, title, desc in steps %}
+  <div class="col-md-6 col-xl-3">
+    <div class="tw-h-full tw-rounded-2xl tw-bg-slate-900 tw-p-5 tw-text-slate-300">
+      <div class="tw-flex tw-items-center tw-gap-2 tw-text-white"><span class="tw-grid tw-place-items-center tw-w-7 tw-h-7 tw-rounded-full tw-bg-brand-500 tw-text-xs tw-font-bold">{{ loop.index }}</span><i class="bi {{ icon }}"></i><strong>{{ title }}</strong></div>
+      <p class="tw-m-0 tw-mt-2 tw-text-sm">{{ desc }}</p>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="row g-4 tw-mb-8">
+  <!-- Akurasi per jenis -->
+  <div class="col-xl-7">
+    {% call card() %}
+      {{ card_header('Model per jenis masalah', 'Akurasi validasi silang dan sebaran label data latih') }}
+      <div class="table-responsive">
+        <table class="table align-middle tw-m-0 tw-text-sm">
+          <thead class="tw-text-xs tw-uppercase tw-tracking-wide">
+            <tr><th>Jenis</th><th class="tw-text-end">Data</th><th class="tw-text-end">Akurasi</th><th class="tw-text-end">Daun</th><th>Label (P1 / P2 / P3)</th></tr>
+          </thead>
+          <tbody class="tw-tabular-nums">
+            {% for kind, k in info.per_kind.items() %}
+            <tr>
+              <td class="tw-text-slate-800">{{ kinds[kind] }}</td>
+              <td class="tw-text-end">{{ k.cases }}</td>
+              <td class="tw-text-end">{{ ((k.cv_accuracy * 100) | round(1) ~ '%') if k.cv_accuracy is not none else '—' }}</td>
+              <td class="tw-text-end">{{ k.leaves }}</td>
+              <td class="tw-text-xs tw-text-slate-600">{{ k.classes.get('P1', 0) }} / {{ k.classes.get('P2', 0) }} / {{ k.classes.get('P3', 0) }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% endcall %}
+  </div>
+
+  <!-- Pentingnya fitur -->
+  <div class="col-xl-5">
+    {% call card('tw-h-full') %}
+      {{ card_header('Faktor paling berpengaruh', 'Rata-rata pentingnya fitur di 8 pohon (Gini importance)') }}
+      <ul class="tw-list-none tw-m-0 tw-p-5 tw-space-y-3">
+        {% set top = info.importances[0][1] if info.importances else 1 %}
+        {% for name, value in info.importances %}
+        <li>
+          <div class="tw-flex tw-justify-between tw-gap-3 tw-text-sm"><span class="tw-text-slate-700">{{ name }}</span><span class="tw-tabular-nums tw-font-semibold tw-text-slate-900">{{ (value * 100) | round(1) }}%</span></div>
+          <div class="tw-mt-1 tw-h-2 tw-rounded-full tw-bg-slate-100"><div class="tw-h-full tw-rounded-full tw-bg-brand-500" style="width: {{ (value / top * 100) | round(1) }}%"></div></div>
+        </li>
+        {% endfor %}
+      </ul>
+      <p class="tw-m-0 tw-px-5 tw-pb-5 tw-text-xs tw-text-slate-500">
+        Prioritas 30 hari terakhir:
+        {% for p in priorities %}{{ priority_badge(p, short=True) }} {{ distribution.get(p, 0) }}{{ ' · ' if not loop.last }}{% endfor %}
+      </p>
+    {% endcall %}
+  </div>
+</div>
+
+<div class="row g-4 tw-mb-8">
+  <!-- Simulator -->
+  <div class="col-xl-5">
+    {% call card() %}
+      {{ card_header('Uji prediksi', 'Isi fitur sebuah kasus; tidak menyimpan apa pun.') }}
+      {% set s = simulation.case if simulation else {'kind': 'sqli', 'severity_rank': 2, 'hits': 1, 'duration_min': 0, 'repeat_24h': 0, 'server_error_ratio': 0, 'ok_ratio': 1, 'crs_rules': 1} %}
+      <form method="GET" class="tw-p-5">
+        <input type="hidden" name="simulate" value="1">
+        <div class="mb-3">
+          <label class="form-label tw-text-sm tw-font-semibold" for="kind">Jenis masalah</label>
+          <select class="form-select" id="kind" name="kind">
+            {% for key, label in kinds.items() %}<option value="{{ key }}" {{ 'selected' if s.kind == key }}>{{ label }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="row g-2 mb-4">
+          {% for name, label in features.items() %}
+          <div class="col-6">
+            <label class="form-label tw-text-xs tw-font-semibold tw-text-slate-600" for="f-{{ name }}">{{ label }}</label>
+            <input class="form-control form-control-sm" id="f-{{ name }}" name="{{ name }}" inputmode="decimal" value="{{ s[name] | float | round(2) }}">
+          </div>
+          {% endfor %}
+        </div>
+        <button class="btn btn-primary w-100 tw-font-semibold"><i class="bi bi-play-fill me-1"></i>Prediksi prioritas</button>
+      </form>
+      {% if simulation %}
+      <div class="tw-border-t tw-border-slate-200 tw-p-5 tw-text-sm">
+        <div class="tw-flex tw-flex-wrap tw-items-center tw-gap-2">
+          {{ priority_badge(simulation.label, confidence=simulation.confidence) }}
+          <span class="tw-text-slate-600">keyakinan {{ (simulation.confidence * 100) | round | int }}% · pedoman pakar: {{ simulation.expert }}</span>
+        </div>
+        <div class="tw-mt-3 tw-text-xs tw-font-semibold tw-uppercase tw-tracking-wide tw-text-slate-500">Jalur keputusan</div>
+        <ol class="tw-m-0 tw-mt-1 tw-pl-5 tw-font-mono tw-text-xs tw-text-slate-700">
+          {% for step in simulation.path %}<li>{{ step }}</li>{% endfor %}
+          <li class="tw-font-semibold">→ {{ simulation.label }}</li>
+        </ol>
+        <div class="tw-mt-3 tw-rounded-lg tw-bg-slate-50 tw-p-3 tw-text-slate-700"><i class="bi bi-arrow-return-right"></i> {{ simulation.recommendation }}</div>
+      </div>
+      {% endif %}
+    {% endcall %}
+  </div>
+
+  <!-- Pohon keputusan -->
+  <div class="col-xl-7">
+    {% call card() %}
+      {{ card_header('Pohon keputusan', 'Hasil pelatihan scikit-learn, dibaca dari atas ke bawah') }}
+      <div class="tw-p-5">
+        <ul class="nav nav-pills tw-flex-wrap tw-gap-1 tw-mb-3" role="tablist">
+          {% for kind in info.trees %}
+          <li class="nav-item" role="presentation">
+            <button class="nav-link tw-py-1 tw-px-3 tw-text-xs {{ 'active' if loop.first }}" data-bs-toggle="pill" data-bs-target="#tree-{{ kind }}" type="button" role="tab">{{ kinds[kind] }}</button>
+          </li>
+          {% endfor %}
+        </ul>
+        <div class="tab-content">
+          {% for kind, text in info.trees.items() %}
+          <div class="tab-pane fade {{ 'show active' if loop.first }}" id="tree-{{ kind }}" role="tabpanel">
+            <pre class="tw-m-0 tw-max-h-[28rem] tw-overflow-auto tw-rounded-xl tw-bg-slate-900 tw-p-4 tw-text-xs tw-leading-relaxed tw-text-slate-100">{{ text | replace('<=', '≤') }}</pre>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    {% endcall %}
+  </div>
+</div>
+
+{% call card() %}
+  {{ card_header('Koreksi admin terbaru', 'Dipakai sebagai data latih tambahan saat model dilatih ulang') }}
+  {% if labels %}
+  <div class="table-responsive">
+    <table class="table align-middle tw-m-0 tw-text-sm">
+      <thead class="tw-text-xs tw-uppercase tw-tracking-wide"><tr><th>Waktu</th><th>Kasus</th><th>Jenis</th><th>Label admin</th><th>Oleh</th></tr></thead>
+      <tbody>
+        {% for l in labels %}
+        {% set f = l.features | fromjson %}
+        <tr>
+          <td class="tw-tabular-nums tw-text-slate-600">{{ l.created_at.strftime('%d/%m/%Y %H:%M') }}</td>
+          <td class="tw-text-slate-600">{{ 'Insiden' if l.source_type == 'incident' else 'Serangan' }} #{{ l.source_id }}</td>
+          <td>{{ kinds.get(f.kind, f.kind) }}</td>
+          <td>{{ priority_badge(l.label) }}</td>
+          <td class="tw-text-slate-600">{{ l.labeled_by or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="tw-m-0 tw-p-6 tw-text-sm tw-text-slate-500">Belum ada koreksi. Koreksi prioritas lewat badge prioritas di halaman Insiden atau Keamanan.</p>
+  {% endif %}
+{% endcall %}
+{% endblock %}

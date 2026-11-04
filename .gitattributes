@@ -1,0 +1,3 @@
+# Line ending tetap benar di Windows maupun Linux
+*.bat text eol=crlf
+*.sh text eol=lf

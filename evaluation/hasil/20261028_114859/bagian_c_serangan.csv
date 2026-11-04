@@ -1,0 +1,16 @@
+﻿ip,skenario,label_aktual,aturan_diharapkan,aturan_terdeteksi,prediksi,hasil,latensi_notifikasi_dtk,prioritas_ml,jumlah_rule_crs
+10.10.0.1,Pengunjung normal,Normal,-,-,Normal,benar,,-,
+10.10.0.2,Pengunjung normal,Normal,-,-,Normal,benar,,-,
+10.10.0.3,Pengunjung normal,Normal,-,-,Normal,benar,,-,
+10.10.0.4,Pengunjung normal,Normal,-,-,Normal,benar,,-,
+10.10.0.5,Pengunjung normal,Normal,-,-,Normal,benar,,-,
+10.10.0.6,Pengunjung normal,Normal,-,-,Normal,benar,,-,
+10.10.0.7,Pengunjung normal,Normal,-,-,Normal,benar,,-,
+10.10.0.8,Pengunjung normal,Normal,-,-,Normal,benar,,-,
+10.10.0.50,Pengunjung aktif (60 request/menit),Normal,-,-,Normal,benar,,-,
+10.10.0.51,Salah password 3x (wajar),Normal,-,-,Normal,benar,,-,
+203.0.113.11,Brute force login (20x),Serangan,S01,S01,Serangan,benar,1.5,S01:P2,
+203.0.113.22,Flood request (200 request),Serangan,S03,S03,Serangan,benar,2.4,S03:P2,
+203.0.113.33,SQL injection (5 payload),Serangan,S04,S04,Serangan,benar,3.0,S04:P1,22
+203.0.113.44,Gabungan brute force + SQLi,Serangan,"S01,S04","S01,S04",Serangan,benar,4.0,"S01:P3, S04:P1",14
+203.0.113.55,"Brute force pelan (8x, di bawah ambang)",Serangan,S01,-,Normal,SALAH,,-,

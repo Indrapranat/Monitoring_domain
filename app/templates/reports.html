@@ -1,0 +1,105 @@
+{% extends '_app_base.html' %}
+{% from '_macros.html' import rt, uptime_bar, card, domain_logo %}
+
+{% block title %}Laporan{% endblock %}
+{% block breadcrumb %}<span class="tw-text-sm tw-text-slate-500">Laporan</span>{% endblock %}
+{% block page_title %}Laporan Monitoring{% endblock %}
+{% block page_subtitle %}{{ start.strftime('%d/%m/%Y') }} – {{ end.strftime('%d/%m/%Y') }}{% endblock %}
+{% block page_actions %}
+  <a href="{{ url_for('reports', start=start.strftime('%Y-%m-%d'), end=end.strftime('%Y-%m-%d'), format='csv') }}" class="btn tw-bg-white tw-border tw-border-slate-200"><i class="bi bi-download me-1"></i>Unduh CSV</a>
+  <button type="button" class="btn tw-bg-white tw-border tw-border-slate-200" onclick="window.print()"><i class="bi bi-printer me-1"></i>Cetak</button>
+{% endblock %}
+
+{% block content %}
+<form method="GET" class="tw-mb-8 tw-flex tw-flex-wrap tw-items-end tw-gap-3 tw-rounded-2xl tw-border tw-border-slate-200 tw-bg-white tw-p-4 d-print-none">
+  <div>
+    <label class="form-label tw-text-xs tw-font-semibold tw-text-slate-500" for="start">Dari</label>
+    <input type="date" class="form-control form-control-sm" id="start" name="start" value="{{ start.strftime('%Y-%m-%d') }}">
+  </div>
+  <div>
+    <label class="form-label tw-text-xs tw-font-semibold tw-text-slate-500" for="end">Sampai</label>
+    <input type="date" class="form-control form-control-sm" id="end" name="end" value="{{ end.strftime('%Y-%m-%d') }}">
+  </div>
+  <button class="btn btn-primary btn-sm tw-font-semibold">Terapkan</button>
+  <div class="tw-flex tw-gap-1 tw-ml-auto">
+    {% for days, label in [(0, 'Hari ini'), (6, '7 hari'), (29, '30 hari')] %}
+    <a class="btn btn-sm btn-light" href="#" data-days="{{ days }}">{{ label }}</a>
+    {% endfor %}
+  </div>
+</form>
+
+<div class="row g-4 tw-mb-8">
+  {% set tiles = [
+    ('Total pengecekan', '{:,}'.format(summary.checks).replace(',', '.'), 'semua domain'),
+    ('Rata-rata uptime', (summary.uptime ~ '%') if summary.uptime is not none else '—', 'cek non-Critical / total'),
+    ('Rata-rata respons', rt(summary.avg_rt), 'cek yang berhasil'),
+    ('Insiden', summary.incidents, 'gangguan · ' ~ summary.attacks ~ ' indikasi serangan'),
+  ] %}
+  {% for label, value, hint in tiles %}
+  <div class="col-6 col-xl-3">
+    <div class="tw-h-full tw-rounded-2xl tw-border tw-border-slate-200 tw-bg-white tw-p-5">
+      <div class="tw-text-sm tw-text-slate-500">{{ label }}</div>
+      <div class="tw-mt-2 tw-text-2xl tw-font-bold tw-tabular-nums tw-text-slate-900">{{ value }}</div>
+      <div class="tw-mt-1 tw-text-xs tw-text-slate-400">{{ hint }}</div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+
+{% call card() %}
+  <div class="table-responsive">
+    <table class="table align-middle tw-m-0 tw-text-sm">
+      <thead class="tw-text-xs tw-uppercase tw-tracking-wide">
+        <tr>
+          <th>No</th><th>Domain</th><th class="tw-text-end">Cek</th>
+          <th class="tw-text-end">Normal</th><th class="tw-text-end">Warning</th><th class="tw-text-end">Critical</th>
+          <th>Uptime</th><th class="tw-text-end">Rata² respons</th><th class="tw-text-end">Maks</th>
+          <th class="tw-text-end">Insiden</th><th class="tw-text-end">Downtime</th>
+          <th class="tw-text-end" title="Rata-rata selisih waktu gagal pertama → notifikasi Telegram">Latensi notif.</th>
+          <th class="tw-text-end" title="Jumlah indikasi serangan dari log agent">Serangan</th>
+        </tr>
+      </thead>
+      <tbody class="tw-tabular-nums">
+        {% for r in report %}
+        <tr>
+          <td class="tw-text-slate-400">{{ r.domain.nomor or '—' }}</td>
+          <td class="tw-max-w-[14rem]"><div class="tw-flex tw-items-center tw-gap-2 tw-min-w-0">{{ domain_logo(r.domain, 22) }}<a href="{{ url_for('domain_history', id=r.domain.id) }}" class="tw-truncate tw-font-medium tw-text-slate-900 tw-no-underline hover:tw-text-brand-600">{{ r.domain.nama | host }}</a></div></td>
+          <td class="tw-text-end">{{ r.total }}</td>
+          <td class="tw-text-end tw-text-emerald-700">{{ r.normal }}</td>
+          <td class="tw-text-end tw-text-amber-700">{{ r.warning }}</td>
+          <td class="tw-text-end tw-text-rose-700">{{ r.critical }}</td>
+          <td>{{ uptime_bar(r.uptime) }}</td>
+          <td class="tw-text-end tw-whitespace-nowrap">{{ rt(r.avg_rt) }}</td>
+          <td class="tw-text-end tw-whitespace-nowrap">{{ rt(r.max_rt) }}</td>
+          <td class="tw-text-end">{{ r.incidents }}</td>
+          <td class="tw-text-end tw-whitespace-nowrap">{{ r.downtime | duration if r.downtime.total_seconds() else '—' }}</td>
+          <td class="tw-text-end tw-whitespace-nowrap">{{ (r.avg_latency ~ ' dtk') if r.avg_latency is not none else '—' }}</td>
+          <td class="tw-text-end {{ 'tw-font-semibold tw-text-rose-700' if r.attacks }}">{{ r.attacks }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="13" class="tw-p-8 tw-text-center tw-text-slate-500">Belum ada domain.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endcall %}
+<p class="tw-mt-3 tw-text-xs tw-text-slate-500">
+  Uptime = persentase pengecekan yang tidak Critical. Downtime = total durasi insiden Critical yang dimulai dalam periode.
+  Latensi notifikasi = waktu dari pengecekan gagal pertama sampai notifikasi Telegram terkirim (termasuk masa konfirmasi {{ confirm_checks }}× cek).
+</p>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // Tombol rentang cepat: isi tanggal lalu kirim form
+  document.querySelectorAll('[data-days]').forEach(a => a.addEventListener('click', e => {
+    e.preventDefault();
+    const end = new Date(), start = new Date();
+    start.setDate(end.getDate() - Number(a.dataset.days));
+    const fmt = d => d.toLocaleDateString('sv-SE');  // YYYY-MM-DD
+    document.getElementById('start').value = fmt(start);
+    document.getElementById('end').value = fmt(end);
+    a.closest('form').submit();
+  }));
+</script>
+{% endblock %}

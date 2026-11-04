@@ -1,0 +1,10 @@
+# Folder ini berisi aplikasi Python/Flask. Apache hanya menjalankan peluncur index.php
+# (menyalakan aplikasi lalu mengarahkan ke dashboard) dan hanya untuk komputer ini.
+# File lain (.env, source code, log, database, proposal) diblokir.
+Options -Indexes
+DirectoryIndex index.php
+
+Require all denied
+<FilesMatch "^(index\.php)?$">
+    Require local
+</FilesMatch>

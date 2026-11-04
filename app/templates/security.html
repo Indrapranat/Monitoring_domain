@@ -1,0 +1,109 @@
+{% extends '_app_base.html' %}
+{% from '_macros.html' import status_badge, rule_chip, card, card_header, priority_control, domain_logo %}
+
+{% block title %}Keamanan{% endblock %}
+{% block breadcrumb %}<span class="tw-text-sm tw-text-slate-500">Keamanan</span>{% endblock %}
+{% block page_title %}Indikasi Serangan{% endblock %}
+{% block page_subtitle %}Hasil analisis access log yang dikirim log agent, per IP, dengan aturan keamanan S01–S04.{% endblock %}
+
+{% block content %}
+<div class="tw-mb-6 tw-inline-flex tw-rounded-lg tw-border tw-border-slate-200 tw-bg-white tw-p-1" role="tablist">
+  {% for key, label in [('24h', '24 jam'), ('7d', '7 hari'), ('30d', '30 hari')] %}
+  <a href="{{ url_for('security_events', range=key) }}" role="tab" aria-selected="{{ 'true' if range_key == key else 'false' }}"
+     class="tw-rounded-md tw-px-3 tw-py-1.5 tw-text-sm tw-font-medium tw-no-underline {{ 'tw-bg-slate-900 tw-text-white' if range_key == key else 'tw-text-slate-600 hover:tw-text-slate-900' }}">{{ label }}</a>
+  {% endfor %}
+</div>
+
+<!-- Ringkasan per jenis serangan -->
+<div class="row g-4 tw-mb-8">
+  <div class="col-6 col-xl">
+    <div class="tw-h-full tw-rounded-2xl tw-border tw-border-slate-200 tw-bg-white tw-p-5">
+      <div class="tw-text-sm tw-text-slate-500">Total kejadian</div>
+      <div class="tw-mt-2 tw-text-3xl tw-font-bold tw-tabular-nums tw-text-slate-900">{{ events | length }}</div>
+      <div class="tw-mt-1 tw-text-xs tw-text-slate-400">dari {{ unique_ips }} IP berbeda</div>
+    </div>
+  </div>
+  {% for code, rule in rules.items() %}
+  <div class="col-6 col-xl">
+    <div class="tw-h-full tw-rounded-2xl tw-border tw-border-slate-200 tw-bg-white tw-p-5">
+      <div class="tw-flex tw-items-center tw-gap-2 tw-text-sm tw-text-slate-500">{{ rule_chip(code) }} <span class="tw-truncate">{{ rule.name }}</span></div>
+      <div class="tw-mt-2 tw-text-3xl tw-font-bold tw-tabular-nums {{ 'tw-text-rose-600' if by_rule[code] else 'tw-text-slate-900' }}">{{ by_rule[code] }}</div>
+      <div class="tw-mt-1 tw-text-xs tw-text-slate-400">{{ rule.severity }}{{ '' if rule.enabled else ' · nonaktif' }}</div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="row g-4">
+  <div class="col-12">
+    {% call card() %}
+      {{ card_header('Kejadian', 'Satu IP + aturan yang sama dilaporkan ulang setelah jeda tanpa aktivitas.') }}
+      {% if events %}
+      <div class="table-responsive">
+        <table class="table align-middle tw-m-0 tw-text-sm">
+          <thead class="tw-text-xs tw-uppercase tw-tracking-wide">
+            <tr><th>Prioritas</th><th>Waktu</th><th>Sumber</th><th>Jenis, bukti &amp; saran</th><th>Tingkat</th>
+                <th class="tw-text-end">Jumlah</th><th>Contoh request</th>
+                <th title="Request mencurigakan pertama → notifikasi Telegram terkirim">Latensi</th></tr>
+          </thead>
+          <tbody>
+            {% for e in events %}
+            <tr>
+              <td>{{ priority_control(e, 'security') }}</td>
+              <td class="tw-tabular-nums tw-text-slate-600 tw-whitespace-nowrap">{{ e.first_seen.strftime('%d/%m %H:%M:%S') }}</td>
+              <td class="tw-max-w-[10rem]">
+                <div class="tw-font-mono tw-text-xs tw-text-slate-800">{{ e.ip }}</div>
+                <div class="tw-flex tw-items-center tw-gap-1.5 tw-min-w-0">{{ domain_logo(e.domain, 16) }}<a href="{{ url_for('domain_history', id=e.domain_id) }}" class="tw-truncate tw-text-xs tw-text-slate-500 tw-no-underline hover:tw-text-brand-600">{{ e.domain.nama | host }}</a></div>
+              </td>
+              <td class="tw-min-w-[18rem]">
+                <div class="tw-whitespace-nowrap">{{ rule_chip(e.rule_code) }} <span class="tw-text-slate-700">{{ e.cause.split(' ', 1)[1] if ' ' in e.cause else e.cause }}</span></div>
+                {% if e.evidence %}
+                {% set crs_ids = e.evidence.removeprefix('CRS ').split(', ') %}
+                <div class="tw-mt-1 tw-text-xs tw-text-slate-500" title="{{ e.evidence }}">
+                  <a href="{{ url_for('crs_rules') }}" class="tw-text-brand-600 tw-no-underline">OWASP CRS</a> {{ crs_ids[:3] | join(', ') }}{% if crs_ids | length > 3 %} +{{ crs_ids | length - 3 }}{% endif %}
+                </div>
+                {% endif %}
+                {% if e.recommendation %}<div class="tw-mt-1 tw-text-xs tw-text-slate-500"><i class="bi bi-arrow-return-right"></i> {{ e.recommendation }}</div>{% endif %}
+              </td>
+              <td>{{ status_badge(e.severity) }}</td>
+              <td class="tw-text-end tw-tabular-nums">{{ e.hits }}</td>
+              <td class="tw-max-w-[11rem]"><code class="tw-block tw-truncate tw-text-xs" title="{{ e.sample }}">{{ e.sample or '—' }}</code></td>
+              <td class="tw-tabular-nums tw-text-slate-600 tw-whitespace-nowrap">
+                {% if e.notified_at %}{{ e.notify_latency | duration }}{% else %}<span class="tw-text-slate-400">tidak terkirim</span>{% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="tw-p-12 tw-text-center">
+        <span class="tw-mx-auto tw-grid tw-place-items-center tw-w-12 tw-h-12 tw-rounded-full tw-bg-emerald-50 tw-text-emerald-600 tw-text-xl"><i class="bi bi-shield-check"></i></span>
+        <h3 class="tw-mt-4 tw-text-base tw-font-semibold tw-text-slate-900">Tidak ada indikasi serangan</h3>
+        <p class="tw-m-0 tw-text-sm tw-text-slate-500">{{ 'Belum ada domain yang terhubung ke log agent.' if not agents else 'Belum ada aktivitas mencurigakan pada periode ini.' }}</p>
+      </div>
+      {% endif %}
+    {% endcall %}
+  </div>
+
+  <div class="col-lg-6 col-xl-4">
+    {% call card() %}
+      {{ card_header('Log agent', 'Domain yang mengirim access log') }}
+      <ul class="tw-list-none tw-m-0 tw-p-0">
+        {% for d in agents %}
+        {% set online = d.agent_last_seen and (now() - d.agent_last_seen).total_seconds() < 120 %}
+        <li class="tw-flex tw-items-center tw-gap-3 tw-border-b tw-border-slate-100 tw-px-5 tw-py-3 last:tw-border-0">
+          <span class="tw-w-2 tw-h-2 tw-shrink-0 tw-rounded-full {{ 'tw-bg-emerald-500' if online else 'tw-bg-slate-300' }}" aria-hidden="true"></span>
+          <div class="tw-min-w-0">
+            <a href="{{ url_for('edit_domain', id=d.id) }}#agent" class="tw-block tw-truncate tw-text-sm tw-font-medium tw-text-slate-800 tw-no-underline">{{ d.nama | host }}</a>
+            <div class="tw-text-xs tw-text-slate-500">{{ ('Aktif · ' if online else 'Tidak aktif · ') ~ (d.agent_last_seen.strftime('%d/%m %H:%M') if d.agent_last_seen else 'belum pernah mengirim') }}</div>
+          </div>
+        </li>
+        {% else %}
+        <li class="tw-p-5 tw-text-sm tw-text-slate-500">Belum ada. Buat token agent di halaman <strong>Edit Domain</strong>.</li>
+        {% endfor %}
+      </ul>
+    {% endcall %}
+  </div>
+</div>
+{% endblock %}

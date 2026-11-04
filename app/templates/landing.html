@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  {% include '_head.html' %}
+  <title>Monitoring Domain — Deteksi Gangguan Website</title>
+  <meta name="description" content="Sistem monitoring multi-domain untuk deteksi dan klasifikasi gangguan website menggunakan Rule-Based System.">
+</head>
+<body class="tw-bg-white tw-text-slate-700 tw-antialiased">
+
+{% macro cta_button(classes, label='Masuk ke Dashboard') -%}
+  {% if logged_in %}
+    <a href="{{ url_for('dashboard') }}" class="btn {{ classes }}">Buka Dashboard <i class="bi bi-arrow-right ms-1"></i></a>
+  {% else %}
+    <button type="button" class="btn {{ classes }}" data-bs-toggle="modal" data-bs-target="#loginModal">
+      {{ label }} <i class="bi bi-arrow-right ms-1"></i>
+    </button>
+  {% endif %}
+{%- endmacro %}
+
+<!-- ===== Navbar ===== -->
+<nav class="navbar navbar-expand-md navbar-dark fixed-top tw-bg-slate-950/80 tw-backdrop-blur tw-border-b tw-border-white/10">
+  <div class="container">
+    <a class="navbar-brand d-flex align-items-center gap-2 tw-font-bold" href="{{ url_for('landing') }}">
+      <span class="tw-grid tw-place-items-center tw-w-8 tw-h-8 tw-rounded-lg tw-bg-brand-500 tw-text-white">
+        <i class="bi bi-activity"></i>
+      </span>
+      Monitoring Domain
+    </a>
+    <button class="navbar-toggler border-0" type="button" data-bs-toggle="collapse" data-bs-target="#navMain"
+            aria-controls="navMain" aria-expanded="false" aria-label="Buka menu">
+      <span class="navbar-toggler-icon"></span>
+    </button>
+    <div class="collapse navbar-collapse" id="navMain">
+      <ul class="navbar-nav mx-auto tw-gap-1">
+        <li class="nav-item"><a class="nav-link" href="#fitur">Fitur</a></li>
+        <li class="nav-item"><a class="nav-link" href="#klasifikasi">Klasifikasi</a></li>
+        <li class="nav-item"><a class="nav-link" href="#cara-kerja">Cara Kerja</a></li>
+      </ul>
+      {{ cta_button('btn-light btn-sm tw-font-semibold tw-px-4', 'Masuk') }}
+    </div>
+  </div>
+</nav>
+
+<!-- ===== Hero ===== -->
+<header class="tw-relative tw-overflow-hidden tw-bg-slate-950 tw-text-white tw-pt-28 tw-pb-20 md:tw-pt-36 md:tw-pb-28">
+  <div class="bg-grid tw-absolute tw-inset-0" aria-hidden="true"></div>
+  <div class="tw-absolute -tw-top-40 tw-left-1/2 -tw-translate-x-1/2 tw-w-[900px] tw-h-[600px] tw-rounded-full tw-bg-brand-600/30 tw-blur-3xl" aria-hidden="true"></div>
+
+  <div class="container tw-relative">
+    <div class="row align-items-center g-5">
+      <div class="col-lg-6">
+        <span class="tw-inline-flex tw-items-center tw-gap-2 tw-rounded-full tw-border tw-border-white/15 tw-bg-white/5 tw-px-3 tw-py-1 tw-text-xs tw-font-medium tw-text-brand-100">
+          <span class="pulse-dot tw-w-2 tw-h-2 tw-rounded-full tw-bg-emerald-400"></span>
+          Rule-Based System · Multi-Domain
+        </span>
+        <h1 class="tw-mt-5 tw-text-4xl md:tw-text-6xl tw-font-extrabold tw-leading-tight tw-tracking-tight">
+          Ketahui gangguan website
+          <span class="tw-bg-gradient-to-r tw-from-brand-400 tw-to-emerald-300 tw-bg-clip-text tw-text-transparent">sebelum pengguna mengeluh.</span>
+        </h1>
+        <p class="tw-mt-5 tw-text-lg tw-text-slate-300 tw-max-w-xl">
+          Pantau banyak domain dari satu dashboard. Sistem memeriksa status HTTP dan waktu respons secara berkala,
+          mengklasifikasikan kondisi menjadi <strong class="tw-text-white">Normal</strong>,
+          <strong class="tw-text-white">Warning</strong>, atau <strong class="tw-text-white">Critical</strong>,
+          lalu mengirim peringatan ke Telegram.
+        </p>
+        <div class="d-flex flex-wrap gap-3 tw-mt-8">
+          {{ cta_button('btn-primary btn-lg tw-font-semibold tw-px-6 tw-shadow-lg tw-shadow-brand-600/30') }}
+          <a href="#cara-kerja" class="btn btn-outline-light btn-lg tw-px-6">Lihat cara kerja</a>
+        </div>
+      </div>
+
+      <!-- Pratinjau dashboard (ilustrasi) -->
+      <div class="col-lg-6">
+        <div class="tw-relative">
+          <div class="tw-rounded-2xl tw-border tw-border-white/10 tw-bg-slate-900/80 tw-shadow-2xl tw-backdrop-blur">
+            <div class="tw-flex tw-items-center tw-gap-2 tw-border-b tw-border-white/10 tw-px-4 tw-py-3">
+              <span class="tw-w-3 tw-h-3 tw-rounded-full tw-bg-rose-400/80"></span>
+              <span class="tw-w-3 tw-h-3 tw-rounded-full tw-bg-amber-400/80"></span>
+              <span class="tw-w-3 tw-h-3 tw-rounded-full tw-bg-emerald-400/80"></span>
+              <span class="tw-ml-3 tw-text-xs tw-text-slate-400">Status domain · diperbarui tiap 1 menit</span>
+            </div>
+            <ul class="tw-list-none tw-m-0 tw-p-2 tw-pb-14">
+              {% set preview = [
+                ('portal.example.ac.id', '200', '312 ms', 'Normal', 'emerald'),
+                ('akademik.example.ac.id', '200', '3.840 ms', 'Warning', 'amber'),
+                ('elibrary.example.ac.id', '503', '—', 'Critical', 'rose'),
+                ('pmb.example.ac.id', '200', '420 ms', 'Normal', 'emerald'),
+              ] %}
+              {% for host, code, rt, level, color in preview %}
+              <li class="tw-flex tw-items-center tw-justify-between tw-gap-3 tw-rounded-xl tw-px-3 tw-py-3 hover:tw-bg-white/5">
+                <div class="tw-flex tw-items-center tw-gap-3 tw-min-w-0">
+                  <span class="tw-w-2.5 tw-h-2.5 tw-shrink-0 tw-rounded-full tw-bg-{{ color }}-400 {{ 'pulse-dot' if level == 'Critical' }}"></span>
+                  <span class="tw-truncate tw-text-sm tw-font-medium">{{ host }}</span>
+                </div>
+                <div class="tw-flex tw-items-center tw-gap-4 tw-text-xs tw-text-slate-400">
+                  <span class="d-none d-sm-inline tw-font-mono">HTTP {{ code }}</span>
+                  <span class="d-none d-sm-inline tw-font-mono tw-w-16 tw-text-right">{{ rt }}</span>
+                  <span class="tw-rounded-md tw-bg-{{ color }}-400/15 tw-px-2 tw-py-0.5 tw-font-semibold tw-text-{{ color }}-300">{{ level }}</span>
+                </div>
+              </li>
+              {% endfor %}
+            </ul>
+          </div>
+
+          <!-- Toast notifikasi Telegram (ilustrasi) -->
+          <div class="tw-absolute -tw-bottom-8 tw-left-4 md:-tw-left-8 tw-flex tw-max-w-xs tw-items-start tw-gap-3 tw-rounded-xl tw-bg-white tw-p-3 tw-text-slate-700 tw-shadow-xl">
+            <span class="tw-grid tw-place-items-center tw-w-9 tw-h-9 tw-shrink-0 tw-rounded-full tw-bg-sky-500 tw-text-white">
+              <i class="bi bi-telegram"></i>
+            </span>
+            <div class="tw-text-xs tw-leading-snug">
+              <div class="tw-font-semibold tw-text-slate-900">🔴 CRITICAL · elibrary.example.ac.id</div>
+              <div class="tw-text-slate-500">HTTP 503 · gagal 3× berturut-turut</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<!-- ===== Angka singkat ===== -->
+<section class="tw-border-b tw-border-slate-200 tw-bg-slate-50">
+  <div class="container tw-py-10">
+    <div class="row g-4 text-center">
+      {% for value, label in [('1 menit', 'Interval pengecekan'), ('3 level', 'Normal · Warning · Critical'), ('3 jenis', 'Indikasi serangan dideteksi'), ('Telegram', 'Notifikasi instan')] %}
+      <div class="col-6 col-md-3">
+        <div class="tw-text-2xl md:tw-text-3xl tw-font-extrabold tw-text-slate-900">{{ value }}</div>
+        <div class="tw-mt-1 tw-text-sm tw-text-slate-500">{{ label }}</div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+<!-- ===== Fitur ===== -->
+<section id="fitur" class="tw-py-20 md:tw-py-28">
+  <div class="container">
+    <div class="tw-mx-auto tw-max-w-2xl text-center">
+      <p class="tw-text-sm tw-font-semibold tw-uppercase tw-tracking-wider tw-text-brand-600 mb-2">Fitur</p>
+      <h2 class="tw-text-3xl md:tw-text-4xl tw-font-bold tw-text-slate-900">Semua yang dibutuhkan admin website, di satu tempat</h2>
+      <p class="tw-mt-4 tw-text-slate-500">Tidak perlu lagi membuka satu per satu website untuk memastikan semuanya berjalan.</p>
+    </div>
+
+    <div class="row g-4 tw-mt-10">
+      {% set features = [
+        ('bi-globe2', 'Monitoring Multi-Domain', 'Daftarkan banyak domain dan pantau semuanya sekaligus dari satu dashboard terpusat.'),
+        ('bi-speedometer2', 'HTTP Status & Response Time', 'Setiap pengecekan mencatat kode status HTTP dan waktu respons server.'),
+        ('bi-diagram-3', 'Klasifikasi Rule-Based', 'Aturan IF-THEN menentukan tingkat gangguan: Normal, Warning, atau Critical.'),
+        ('bi-shield-exclamation', 'Deteksi Indikasi Serangan', 'Analisis access log untuk mengenali brute force, flood request, dan SQL injection sederhana.'),
+        ('bi-telegram', 'Notifikasi Telegram', 'Peringatan dikirim saat terjadi gangguan dan saat website kembali pulih.'),
+        ('bi-clock-history', 'Riwayat & Laporan', 'Riwayat setiap pengecekan tersimpan sebagai dasar laporan dan evaluasi.'),
+      ] %}
+      {% for icon, title, desc in features %}
+      <div class="col-md-6 col-lg-4">
+        <div class="tw-h-full tw-rounded-2xl tw-border tw-border-slate-200 tw-bg-white tw-p-6 tw-transition hover:-tw-translate-y-1 hover:tw-shadow-lg hover:tw-border-brand-100">
+          <span class="tw-grid tw-place-items-center tw-w-11 tw-h-11 tw-rounded-xl tw-bg-brand-50 tw-text-brand-600 tw-text-xl">
+            <i class="bi {{ icon }}"></i>
+          </span>
+          <h3 class="tw-mt-4 tw-text-lg tw-font-semibold tw-text-slate-900">{{ title }}</h3>
+          <p class="tw-mt-2 tw-mb-0 tw-text-sm tw-text-slate-500">{{ desc }}</p>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+<!-- ===== Klasifikasi ===== -->
+<section id="klasifikasi" class="tw-bg-slate-50 tw-py-20 md:tw-py-28">
+  <div class="container">
+    <div class="tw-mx-auto tw-max-w-2xl text-center">
+      <p class="tw-text-sm tw-font-semibold tw-uppercase tw-tracking-wider tw-text-brand-600 mb-2">Rule-Based System</p>
+      <h2 class="tw-text-3xl md:tw-text-4xl tw-font-bold tw-text-slate-900">Aturan yang jelas, keputusan yang bisa dijelaskan</h2>
+      <p class="tw-mt-4 tw-text-slate-500">Setiap hasil klasifikasi bisa ditelusuri ke aturan yang memicunya.</p>
+    </div>
+
+    <div class="row g-4 tw-mt-10">
+      {% set levels = [
+        ('Normal', 'emerald', 'bi-check-circle-fill', 'Website dapat diakses dan merespons dengan cepat.', 'IF status = 2xx/3xx\nAND response_time ≤ ambang\nTHEN Normal'),
+        ('Warning', 'amber', 'bi-exclamation-triangle-fill', 'Website hidup, tetapi lambat atau mengembalikan error klien.', 'IF status = 4xx\nOR response_time > ambang\nTHEN Warning'),
+        ('Critical', 'rose', 'bi-x-octagon-fill', 'Website tidak dapat diakses atau server mengalami error.', 'IF status = 5xx\nOR timeout / DNS gagal\nTHEN Critical'),
+      ] %}
+      {% for name, color, icon, desc, rule in levels %}
+      <div class="col-md-4">
+        <div class="tw-h-full tw-rounded-2xl tw-border tw-border-slate-200 tw-bg-white tw-p-6 tw-border-t-4 tw-border-t-{{ color }}-500">
+          <div class="tw-flex tw-items-center tw-gap-2">
+            <i class="bi {{ icon }} tw-text-{{ color }}-500 tw-text-xl"></i>
+            <h3 class="tw-m-0 tw-text-xl tw-font-bold tw-text-slate-900">{{ name }}</h3>
+          </div>
+          <p class="tw-mt-3 tw-text-sm tw-text-slate-500">{{ desc }}</p>
+          <pre class="tw-m-0 tw-whitespace-pre-wrap tw-rounded-xl tw-bg-slate-900 tw-p-4 tw-text-xs tw-leading-relaxed tw-text-slate-200"><code>{{ rule }}</code></pre>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+<!-- ===== Cara kerja ===== -->
+<section id="cara-kerja" class="tw-py-20 md:tw-py-28">
+  <div class="container">
+    <div class="tw-mx-auto tw-max-w-2xl text-center">
+      <p class="tw-text-sm tw-font-semibold tw-uppercase tw-tracking-wider tw-text-brand-600 mb-2">Cara Kerja</p>
+      <h2 class="tw-text-3xl md:tw-text-4xl tw-font-bold tw-text-slate-900">Dari pengecekan sampai peringatan, otomatis</h2>
+    </div>
+
+    <ol class="row g-4 tw-mt-10 tw-list-none tw-p-0">
+      {% set steps = [
+        ('Daftarkan domain', 'Admin menambahkan URL website yang ingin dipantau.'),
+        ('Pengecekan berkala', 'Sistem mengirim request HTTP dan mengukur waktu respons.'),
+        ('Evaluasi aturan', 'Rule engine mencocokkan hasil dengan aturan dan menentukan level.'),
+        ('Peringatan', 'Gangguan yang terkonfirmasi dikirim ke Telegram admin.'),
+      ] %}
+      {% for title, desc in steps %}
+      <li class="col-md-6 col-lg-3">
+        <div class="tw-relative tw-h-full tw-rounded-2xl tw-bg-slate-50 tw-p-6">
+          <span class="tw-grid tw-place-items-center tw-w-10 tw-h-10 tw-rounded-full tw-bg-slate-900 tw-font-bold tw-text-white">{{ loop.index }}</span>
+          <h3 class="tw-mt-4 tw-text-lg tw-font-semibold tw-text-slate-900">{{ title }}</h3>
+          <p class="tw-mt-2 tw-mb-0 tw-text-sm tw-text-slate-500">{{ desc }}</p>
+        </div>
+      </li>
+      {% endfor %}
+    </ol>
+  </div>
+</section>
+
+<!-- ===== CTA akhir ===== -->
+<section class="tw-pb-20 md:tw-pb-28">
+  <div class="container">
+    <div class="tw-relative tw-overflow-hidden tw-rounded-3xl tw-bg-gradient-to-br tw-from-brand-600 tw-to-slate-900 tw-px-6 tw-py-14 md:tw-px-16 tw-text-center tw-text-white">
+      <div class="bg-grid tw-absolute tw-inset-0 tw-opacity-60" aria-hidden="true"></div>
+      <div class="tw-relative">
+        <h2 class="tw-text-3xl md:tw-text-4xl tw-font-bold">Siap memantau website Anda?</h2>
+        <p class="tw-mx-auto tw-mt-3 tw-max-w-xl tw-text-brand-100">Masuk ke dashboard untuk melihat status semua domain secara real-time.</p>
+        <div class="tw-mt-8">{{ cta_button('btn-light btn-lg tw-font-semibold tw-px-8') }}</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer class="tw-border-t tw-border-slate-200 tw-py-8">
+  <div class="container d-flex flex-column flex-md-row justify-content-between align-items-center gap-2 tw-text-sm tw-text-slate-500">
+    <span><i class="bi bi-activity tw-text-brand-600"></i> Monitoring Domain</span>
+    <span>Proyek Skripsi · Sistem Informasi, Universitas Dipa Makassar · 2026</span>
+  </div>
+</footer>
+
+<!-- ===== Modal login (dibuka oleh tombol CTA) ===== -->
+{% if not logged_in %}
+<div class="modal fade" id="loginModal" tabindex="-1" aria-labelledby="loginModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content tw-overflow-hidden tw-rounded-2xl border-0 tw-shadow-2xl">
+      <div class="tw-bg-slate-950 tw-px-6 tw-pt-6 tw-pb-5 tw-text-white tw-relative">
+        <div class="bg-grid tw-absolute tw-inset-0" aria-hidden="true"></div>
+        <button type="button" class="btn-close btn-close-white tw-absolute tw-right-4 tw-top-4" data-bs-dismiss="modal" aria-label="Tutup"></button>
+        <div class="tw-relative">
+          <span class="tw-grid tw-place-items-center tw-w-10 tw-h-10 tw-rounded-xl tw-bg-brand-500"><i class="bi bi-activity"></i></span>
+          <h2 class="modal-title tw-mt-3 tw-text-xl tw-font-bold" id="loginModalLabel">Masuk ke Dashboard</h2>
+          <p class="tw-m-0 tw-text-sm tw-text-slate-400">Khusus administrator website.</p>
+        </div>
+      </div>
+      <div class="modal-body tw-p-6">
+        {% with id_prefix = 'modal-' %}{% include '_login_form.html' %}{% endwith %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{% include '_login_scripts.html' %}
+<script>
+  const loginModal = document.getElementById('loginModal');
+  if (loginModal) {
+    loginModal.addEventListener('shown.bs.modal', () => document.getElementById('modal-username').focus());
+    // /?login=1 (misal setelah logout) langsung membuka modal
+    if (new URLSearchParams(location.search).has('login')) {
+      bootstrap.Modal.getOrCreateInstance(loginModal).show();
+    }
+  }
+</script>
+</body>
+</html>

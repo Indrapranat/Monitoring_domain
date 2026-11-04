@@ -1,25 +1,69 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Add Domain</title>
-    <link rel="stylesheet" href="https://maxcdn.bootstrapcdn.com/bootstrap/4.0.0/css/bootstrap.min.css">
-</head>
-<body>
-    <div class="container">
-        <h2>Add Domain</h2>
-        <form method="POST" action="{{ url_for('add_domain') }}">
-            <div class="form-group">
-                <label for="nomor">Nomor:</label>
-                <input type="number" class="form-control" id="nomor" name="nomor" required>
-            </div>
-            <div class="form-group">
-                <label for="nama">Domain Name:</label>
-                <input type="text" class="form-control" id="nama" name="nama" required>
-            </div>
-            <button type="submit" class="btn btn-primary">Add Domain</button>
-        </form>
+{% extends '_app_base.html' %}
+
+{% block title %}Tambah Domain{% endblock %}
+{% block breadcrumb %}
+  <nav class="tw-text-sm tw-text-slate-500" aria-label="breadcrumb">
+    <a href="{{ url_for('dashboard') }}" class="tw-text-slate-500 tw-no-underline hover:tw-text-slate-900">Dashboard</a>
+    <i class="bi bi-chevron-right tw-mx-1 tw-text-xs"></i> <span class="tw-text-slate-900">Tambah Domain</span>
+  </nav>
+{% endblock %}
+{% block page_title %}Tambah Domain{% endblock %}
+{% block page_subtitle %}Domain akan langsung dicek sekali, lalu dipantau otomatis setiap {{ check_interval }} detik.{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+  <div class="col-lg-7 col-xl-6">
+    <form method="POST" action="{{ url_for('add_domain') }}" class="needs-validation tw-rounded-2xl tw-border tw-border-slate-200 tw-bg-white tw-p-6" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="mb-4">
+        <label for="nama" class="form-label tw-text-sm tw-font-semibold tw-text-slate-900">URL / Nama Domain</label>
+        <div class="input-group">
+          <span class="input-group-text tw-bg-slate-50"><i class="bi bi-globe2"></i></span>
+          <input type="text" class="form-control" id="nama" name="nama" placeholder="contoh: www.undipa.ac.id" required autofocus>
+          <div class="invalid-feedback">Nama domain wajib diisi.</div>
+        </div>
+        <div class="form-text">Jika tanpa <code>http://</code> atau <code>https://</code>, sistem menambahkan <code>http://</code> otomatis.</div>
+      </div>
+
+      <div class="mb-4">
+        <label for="nomor" class="form-label tw-text-sm tw-font-semibold tw-text-slate-900">Nomor Urut <span class="tw-font-normal tw-text-slate-400">(opsional)</span></label>
+        <input type="number" min="1" class="form-control tw-max-w-[10rem]" id="nomor" name="nomor" placeholder="{{ next_nomor }}">
+        <div class="form-text">Kosongkan untuk memakai nomor berikutnya ({{ next_nomor }}).</div>
+      </div>
+
+      <div class="d-flex gap-2 tw-border-t tw-border-slate-100 tw-pt-5">
+        <button type="submit" class="btn btn-primary tw-font-semibold" id="submit-btn">
+          <span class="spinner-border spinner-border-sm me-1 d-none" aria-hidden="true"></span>
+          <i class="bi bi-plus-lg me-1"></i>Tambah &amp; Cek
+        </button>
+        <a href="{{ url_for('dashboard') }}" class="btn btn-light">Batal</a>
+      </div>
+    </form>
+  </div>
+
+  <div class="col-lg-5 col-xl-4">
+    <div class="tw-rounded-2xl tw-bg-slate-900 tw-p-6 tw-text-slate-300">
+      <h2 class="tw-text-sm tw-font-semibold tw-text-white"><i class="bi bi-lightbulb me-1 tw-text-amber-300"></i>Yang terjadi setelah ditambahkan</h2>
+      <ol class="tw-m-0 tw-mt-3 tw-space-y-2 tw-pl-4 tw-text-sm">
+        <li>Sistem mengirim request HTTP dan mengukur kode status serta waktu respons.</li>
+        <li>Rule engine mengklasifikasikan hasilnya menjadi <strong class="tw-text-emerald-300">Normal</strong>, <strong class="tw-text-amber-300">Warning</strong>, atau <strong class="tw-text-rose-300">Critical</strong>.</li>
+        <li>Jika {{ confirm_checks }}× berturut-turut tidak Normal, insiden dibuka dan notifikasi dikirim ke Telegram. Saat pulih, notifikasi pemulihan dikirim.</li>
+      </ol>
     </div>
-</body>
-</html>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // Validasi + indikator loading (pengecekan domain bisa memakan waktu hingga 5 detik)
+  document.querySelector('form.needs-validation').addEventListener('submit', e => {
+    const form = e.target;
+    if (!form.checkValidity()) { e.preventDefault(); form.classList.add('was-validated'); return; }
+    const btn = document.getElementById('submit-btn');
+    btn.disabled = true;
+    btn.querySelector('.spinner-border').classList.remove('d-none');
+    btn.querySelector('.bi').classList.add('d-none');
+  });
+</script>
+{% endblock %}

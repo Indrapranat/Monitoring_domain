@@ -1,20 +1,54 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Add User</title>
-</head>
-<body>
-    <h2>Tambah Pengguna Baru</h2>
-    <form action="{{ url_for('add_user') }}" method="POST">
-        <label for="username">Username:</label>
-        <input type="text" id="username" name="username" required>
-        <br>
-        <label for="password">Password:</label>
-        <input type="password" id="password" name="password" required>
-        <br>
-        <button type="submit">Tambahkan Pengguna</button>
+{% extends '_app_base.html' %}
+{% from '_macros.html' import card, card_header %}
+
+{% block title %}Admin{% endblock %}
+{% block breadcrumb %}<span class="tw-text-sm tw-text-slate-500">Admin</span>{% endblock %}
+{% block page_title %}Akun Admin{% endblock %}
+{% block page_subtitle %}Registrasi publik ditutup. Akun admin baru hanya bisa dibuat dari halaman ini.{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+  <div class="col-lg-6 col-xl-5">
+    <form method="POST" class="needs-validation tw-rounded-2xl tw-border tw-border-slate-200 tw-bg-white tw-p-6" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <h2 class="tw-mb-4 tw-text-base tw-font-semibold tw-text-slate-900">Tambah admin</h2>
+      <div class="mb-3">
+        <label class="form-label tw-text-sm tw-font-semibold" for="username">Username</label>
+        <input class="form-control" id="username" name="username" maxlength="20" required autocomplete="off">
+      </div>
+      <div class="mb-3">
+        <label class="form-label tw-text-sm tw-font-semibold" for="password">Password</label>
+        <input type="password" class="form-control" id="password" name="password" minlength="8" required autocomplete="new-password">
+        <div class="form-text">Minimal 8 karakter.</div>
+      </div>
+      <div class="mb-4">
+        <label class="form-label tw-text-sm tw-font-semibold" for="confirm_password">Ulangi password</label>
+        <input type="password" class="form-control" id="confirm_password" name="confirm_password" minlength="8" required autocomplete="new-password">
+      </div>
+      <button class="btn btn-primary tw-font-semibold"><i class="bi bi-person-plus me-1"></i>Tambah admin</button>
     </form>
-</body>
-</html>
+  </div>
+  <div class="col-lg-6 col-xl-4">
+    {% call card() %}
+      {{ card_header('Admin terdaftar', users | length ~ ' akun') }}
+      <ul class="tw-list-none tw-m-0 tw-p-0">
+        {% for u in users %}
+        <li class="tw-flex tw-items-center tw-gap-3 tw-border-b tw-border-slate-100 tw-px-5 tw-py-3 last:tw-border-0">
+          <span class="tw-grid tw-place-items-center tw-w-8 tw-h-8 tw-rounded-full tw-bg-slate-100 tw-text-sm tw-font-bold tw-text-slate-600">{{ u.username[:1] | upper }}</span>
+          <span class="tw-text-sm tw-font-medium tw-text-slate-800">{{ u.username }}</span>
+          {% if u.username == session['username'] %}<span class="tw-ml-auto tw-text-xs tw-text-slate-400">Anda</span>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    {% endcall %}
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  document.querySelector('form.needs-validation').addEventListener('submit', e => {
+    if (!e.target.checkValidity()) { e.preventDefault(); e.target.classList.add('was-validated'); }
+  });
+</script>
+{% endblock %}

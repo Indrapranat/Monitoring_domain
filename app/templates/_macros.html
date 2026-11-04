@@ -1,0 +1,102 @@
+{# Komponen tampilan bersama. Status selalu ikon + label (tidak mengandalkan warna saja). #}
+{% set SEVERITY_STYLE = {
+  'Normal':   ('emerald', 'bi-check-circle-fill'),
+  'Warning':  ('amber',   'bi-exclamation-triangle-fill'),
+  'Critical': ('rose',    'bi-x-octagon-fill'),
+} %}
+
+{% macro status_badge(status) -%}
+  {% set color, icon = SEVERITY_STYLE.get(status, ('slate', 'bi-question-circle-fill')) %}
+  <span class="status-badge tw-inline-flex tw-items-center tw-gap-1.5 tw-whitespace-nowrap tw-rounded-full tw-bg-{{ color }}-50 tw-px-2.5 tw-py-1 tw-text-xs tw-font-semibold tw-text-{{ color }}-700 tw-ring-1 tw-ring-inset tw-ring-{{ color }}-600/20">
+    <i class="bi {{ icon }} tw-text-[11px]"></i>{{ status }}
+  </span>
+{%- endmacro %}
+
+{# Prioritas penanganan (hasil ML). Berlatar penuh agar beda dari badge severity yang berlatar muda. #}
+{% set PRIORITY_STYLE = {
+  'P1': ('tw-bg-rose-600 tw-text-white', 'Tangani sekarang', 'bi-lightning-charge-fill'),
+  'P2': ('tw-bg-amber-500 tw-text-slate-900', 'Segera periksa', 'bi-hourglass-split'),
+  'P3': ('tw-bg-slate-200 tw-text-slate-700', 'Pantau', 'bi-eye'),
+} %}
+
+{% macro priority_badge(priority, source=None, confidence=None, short=False) -%}
+  {% if priority in PRIORITY_STYLE %}
+    {% set classes, label, icon = PRIORITY_STYLE[priority] %}
+    <span class="tw-inline-flex tw-items-center tw-gap-1 tw-whitespace-nowrap tw-rounded-md tw-px-2 tw-py-0.5 tw-text-xs tw-font-bold {{ classes }}"
+          title="{{ 'Dikoreksi admin' if source == 'admin' else ('Keyakinan model ' ~ ((confidence or 0) * 100) | round | int ~ '%') }}">
+      <i class="bi {{ icon }}"></i>{{ priority }}{% if not short %} · {{ label }}{% endif %}{% if source == 'admin' %} <i class="bi bi-person-check-fill" aria-label="dikoreksi admin"></i>{% endif %}
+    </span>
+  {% else %}
+    <span class="tw-text-xs tw-text-slate-400">—</span>
+  {% endif %}
+{%- endmacro %}
+
+{# Badge prioritas + menu koreksi admin (POST /priority/label). source: 'incident' / 'security'. #}
+{% macro priority_control(obj, source) -%}
+  <div class="dropdown tw-inline-block">
+    <button class="btn btn-sm tw-p-0 tw-border-0 tw-whitespace-nowrap" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Ubah prioritas">
+      {{ priority_badge(obj.priority, obj.priority_source, obj.priority_confidence) }} <i class="bi bi-chevron-down tw-text-[10px] tw-text-slate-400"></i>
+    </button>
+    <div class="dropdown-menu tw-shadow-lg tw-text-sm">
+      <h6 class="dropdown-header">Koreksi prioritas (jadi data latih)</h6>
+      {% for p, (classes, label, icon) in PRIORITY_STYLE.items() %}
+      <form method="POST" action="{{ url_for('priority_label') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="source" value="{{ source }}">
+        <input type="hidden" name="id" value="{{ obj.id }}">
+        <input type="hidden" name="label" value="{{ p }}">
+        <button class="dropdown-item tw-flex tw-items-center tw-gap-2 {{ 'active' if obj.priority == p }}">
+          <i class="bi {{ icon }}"></i>{{ p }} · {{ label }}
+        </button>
+      </form>
+      {% endfor %}
+    </div>
+  </div>
+{%- endmacro %}
+
+{# Logo resmi domain (dari cache server); jika tidak ada, inisial berwarna. Dekoratif: nama domain selalu tertulis di sebelahnya. #}
+{% macro domain_logo(domain, size=28) -%}
+  {%- set host = domain.nama | host -%}
+  <span class="domain-logo" style="--size: {{ size }}px; --hue: {{ (domain.id * 47) % 360 }}" data-initial="{{ host[:1] | upper }}"><img src="{{ url_for('domain_logo', id=domain.id) }}" alt="" loading="lazy" decoding="async" onerror="this.parentElement.classList.add('is-fallback'); this.remove()"></span>
+{%- endmacro %}
+
+{% macro severity_dot(status) -%}
+  {% set color = SEVERITY_STYLE.get(status, ('slate', ''))[0] %}
+  <span class="tw-inline-block tw-w-2 tw-h-2 tw-shrink-0 tw-rounded-full tw-bg-{{ color }}-500" aria-hidden="true"></span>
+{%- endmacro %}
+
+{% macro uptime_bar(value) -%}
+  {% if value is none %}
+    <span class="tw-text-xs tw-text-slate-400">—</span>
+  {% else %}
+    {% set color = 'emerald' if value >= 99 else ('amber' if value >= 90 else 'rose') %}
+    <div class="tw-flex tw-items-center tw-gap-2">
+      <div class="tw-h-1.5 tw-w-14 tw-overflow-hidden tw-rounded-full tw-bg-slate-100">
+        <div class="tw-h-full tw-rounded-full tw-bg-{{ color }}-500" style="width: {{ value }}%"></div>
+      </div>
+      <span class="tw-text-xs tw-font-medium tw-tabular-nums tw-text-slate-600">{{ value }}%</span>
+    </div>
+  {% endif %}
+{%- endmacro %}
+
+{% macro rt(value) -%}
+  {% if value is none %}<span class="tw-text-slate-400">—</span>{% else %}{{ '{:,}'.format(value).replace(',', '.') }} ms{% endif %}
+{%- endmacro %}
+
+{% macro rule_chip(code) -%}
+  {% if code %}<span class="tw-rounded tw-bg-slate-100 tw-px-1.5 tw-py-0.5 tw-font-mono tw-text-[11px] tw-text-slate-600">{{ code }}</span>{% else %}<span class="tw-text-slate-400">—</span>{% endif %}
+{%- endmacro %}
+
+{% macro card(classes='') -%}
+  <section class="tw-rounded-2xl tw-border tw-border-slate-200 tw-bg-white {{ classes }}">{{ caller() }}</section>
+{%- endmacro %}
+
+{% macro card_header(title, subtitle=None) -%}
+  <div class="tw-flex tw-flex-wrap tw-items-center tw-justify-between tw-gap-3 tw-border-b tw-border-slate-200 tw-px-5 tw-py-4">
+    <div>
+      <h2 class="tw-m-0 tw-text-base tw-font-semibold tw-text-slate-900">{{ title }}</h2>
+      {% if subtitle %}<p class="tw-m-0 tw-mt-0.5 tw-text-xs tw-text-slate-500">{{ subtitle }}</p>{% endif %}
+    </div>
+    {% if caller is defined %}<div class="tw-flex tw-flex-wrap tw-gap-2">{{ caller() }}</div>{% endif %}
+  </div>
+{%- endmacro %}

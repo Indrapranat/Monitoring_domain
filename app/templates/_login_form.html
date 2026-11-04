@@ -1,0 +1,58 @@
+{# Form login yang dipakai bersama oleh halaman /login dan modal di landing page #}
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for category, message in messages %}
+  <div class="alert alert-{{ 'danger' if category == 'error' else category }} d-flex align-items-center gap-2 py-2 small" role="alert">
+    <i class="bi {{ 'bi-exclamation-circle' if category == 'error' else 'bi-info-circle' }}"></i>
+    <span>{{ message }}</span>
+  </div>
+  {% endfor %}
+{% endwith %}
+
+<form method="POST" action="{{ url_for('login') }}" novalidate class="needs-validation">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div class="form-floating mb-3">
+    <input class="form-control" id="{{ id_prefix }}username" name="username" type="text"
+           placeholder="Username" autocomplete="username" required autofocus>
+    <label for="{{ id_prefix }}username"><i class="bi bi-person me-1"></i> Username</label>
+    <div class="invalid-feedback">Username wajib diisi.</div>
+  </div>
+
+  <div class="tw-relative mb-3">
+    <div class="form-floating">
+      <input class="form-control tw-pr-12" id="{{ id_prefix }}password" name="password" type="password"
+             placeholder="Password" autocomplete="current-password" required>
+      <label for="{{ id_prefix }}password"><i class="bi bi-lock me-1"></i> Password</label>
+      <div class="invalid-feedback">Password wajib diisi.</div>
+    </div>
+    <button type="button" class="btn btn-link tw-absolute tw-right-1 tw-top-2 text-secondary js-toggle-password"
+            data-target="{{ id_prefix }}password" aria-label="Tampilkan password">
+      <i class="bi bi-eye"></i>
+    </button>
+  </div>
+
+  <div class="d-flex justify-content-between align-items-center mb-4">
+    <div class="form-check">
+      <input class="form-check-input" type="checkbox" name="remember" value="1" id="{{ id_prefix }}remember">
+      <label class="form-check-label small" for="{{ id_prefix }}remember">Ingat saya (7 hari)</label>
+    </div>
+  </div>
+
+  <button type="submit" class="btn btn-primary btn-lg w-100 tw-font-semibold tw-text-base">
+    Masuk <i class="bi bi-arrow-right ms-1"></i>
+  </button>
+</form>
+
+{% if dev_mode %}
+<div class="d-flex align-items-center gap-3 my-4 text-secondary small">
+  <hr class="flex-grow-1 m-0"> <span>mode pengembangan</span> <hr class="flex-grow-1 m-0">
+</div>
+<form method="POST" action="{{ url_for('dev_login') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <button type="submit" class="btn btn-warning w-100 tw-font-semibold">
+    <i class="bi bi-lightning-charge-fill me-1"></i> Akses Cepat
+  </button>
+  <p class="text-center text-secondary small mt-2 mb-0">
+    Masuk sebagai <strong>{{ dev_username }}</strong> tanpa password.
+  </p>
+</form>
+{% endif %}
