@@ -122,6 +122,72 @@ if (isset($_GET['status'])) {
     exit;
 }
 
+// --- Diagnosa: ?cek=1 memeriksa semua syarat agar aplikasi bisa dinyalakan dari Apache ---
+if (isset($_GET['cek'])) {
+    $run = function (string $cmd): string {
+        $out = [];
+        @exec($cmd . ' 2>&1', $out);
+        return trim(implode(' ', $out));
+    };
+    $disabled = array_map('trim', explode(',', (string) ini_get('disable_functions')));
+    $execOk = function_exists('popen') && function_exists('exec') && !in_array('popen', $disabled, true) && !in_array('exec', $disabled, true);
+    $pyOut = $execOk ? ($run('py -3 --version') . ' | ' . $run('python --version') . ' | ' . $run('python3 --version')) : '';
+    preg_match('/Python 3\.(\d+)\.\d+/', $pyOut, $m);
+    $pyMinor = isset($m[1]) ? (int) $m[1] : 0;
+    $net = @fsockopen('ssl://pypi.org', 443, $e1, $e2, 4);
+    if ($net) { fclose($net); }
+    $mysql = @fsockopen('127.0.0.1', 3306, $e1, $e2, 1);
+    if ($mysql) { fclose($mysql); }
+    $envText = is_file($root . '/.env') ? (string) file_get_contents($root . '/.env') : '';
+    $usesSqlite = (bool) preg_match('/^DATABASE_URL=sqlite/m', $envText);
+    $user = $execOk ? $run('whoami') : '-';
+    $checks = [
+        ['Folder project di dalam htdocs XAMPP', stripos(str_replace('\\', '/', $root), '/htdocs/') !== false,
+         $root, 'Pindahkan folder ke C:\\xampp\\htdocs\\monitoring_domain.'],
+        ['Folder bisa ditulis (untuk log & data)', is_writable($instance),
+         $instance, 'Beri izin tulis pada folder project, atau ekstrak ulang ke lokasi biasa.'],
+        ['PHP boleh menjalankan program (popen/exec)', $execOk,
+         $execOk ? 'ya' : 'dimatikan lewat disable_functions di php.ini', 'Hapus popen dan exec dari disable_functions di C:\\xampp\\php\\php.ini, lalu restart Apache.'],
+        ['Python 3.9+ terbaca oleh Apache', $pyMinor >= 9,
+         $pyOut !== '' ? $pyOut : '-', 'Pasang Python 3.12 dari python.org (centang "Add python.exe to PATH"), lalu STOP dan START Apache dari XAMPP Control Panel. Jika Apache dijalankan sebagai service Windows, jalankan lewat Control Panel biasa.'],
+        ['Apache berjalan sebagai pengguna biasa (bukan service)', $execOk && stripos($user, 'system') === false,
+         $user, 'Matikan service Apache (Control Panel: hapus centang Svc), lalu Start Apache sebagai pengguna biasa.'],
+        ['Komponen Python (env) sudah terpasang', is_file($root . '/env/Scripts/python.exe') || is_file($root . '/env/bin/python'),
+         is_dir($root . '/env') ? 'folder env ada' : 'belum ada: dibuat otomatis saat pertama dijalankan', null],
+        ['Internet untuk pemasangan pertama (pypi.org)', (bool) $net || is_file($root . '/env/Scripts/python.exe'),
+         $net ? 'terhubung' : 'tidak terhubung', 'Hubungkan ke internet; pemasangan pertama mengunduh ±100 MB.'],
+        ['Database: MySQL XAMPP menyala atau SQLite', (bool) $mysql || $usesSqlite || is_file('C:/xampp/mysql_start.bat'),
+         $mysql ? 'MySQL menyala' : ($usesSqlite ? 'memakai SQLite' : 'MySQL mati (dinyalakan otomatis jika XAMPP ada)'), 'Start MySQL di XAMPP Control Panel, atau jalankan run.bat --sqlite.'],
+        ['Berkas pengaturan .env ada', $envText !== '' , $envText !== '' ? 'ada' : 'belum ada: dibuat otomatis', null],
+        ['.htaccess aktif (file rahasia terblokir)', true, 'halaman ini hanya terbuka karena aturan .htaccess berjalan', 'Pastikan AllowOverride All untuk htdocs di httpd.conf.'],
+    ];
+    $failed = array_filter($checks, fn($c) => !$c[1]);
+    ?><!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diagnosa - Monitoring Domain</title>
+<style>
+  body { margin: 0; padding: 24px; font: 16px/1.5 system-ui, "Segoe UI", sans-serif; background: #0b1220; color: #cbd5e1; }
+  main { max-width: 820px; margin: 0 auto; background: #121a2b; border: 1px solid #26324a; border-radius: 20px; padding: 28px; }
+  h1 { margin: 0 0 4px; font-size: 22px; color: #f1f5f9; } p { margin: 0 0 16px; color: #94a3b8; }
+  li { list-style: none; padding: 12px 0; border-top: 1px solid #1c263a; } ul { padding: 0; margin: 0; }
+  .ok { color: #34d399; } .no { color: #fb7185; } b { color: #f1f5f9; }
+  .detail { display: block; font: 13px Consolas, monospace; color: #8b98ad; word-break: break-all; }
+  .fix { display: block; margin-top: 4px; color: #fcd34d; font-size: 14px; }
+  a { color: #a5b4fc; }
+</style></head><body><main>
+  <h1>Diagnosa Monitoring Domain</h1>
+  <p><?= count($failed) ? count($failed) . ' hal perlu diperbaiki sebelum aplikasi bisa dinyalakan dari localhost.' : 'Semua syarat terpenuhi.' ?>
+     <a href="?cek=1">Periksa ulang</a> · <a href="?panel=1">Panel</a></p>
+  <ul>
+  <?php foreach ($checks as [$label, $ok, $detail, $fix]): ?>
+    <li><b class="<?= $ok ? 'ok' : 'no' ?>"><?= $ok ? '✔' : '✘' ?></b> <b><?= htmlspecialchars($label) ?></b>
+      <span class="detail"><?= htmlspecialchars((string) $detail) ?></span>
+      <?php if (!$ok && $fix): ?><span class="fix">→ <?= htmlspecialchars($fix) ?></span><?php endif; ?></li>
+  <?php endforeach; ?>
+  </ul>
+</main></body></html><?php
+    exit;
+}
+
 $state = current_state($portFile, $logFile, $stamp, $stopFlag);
 $panel = isset($_GET['panel']);
 if ($state['state'] === 'running' && !$panel) {
@@ -217,7 +283,7 @@ if (in_array($state['state'], ['stopped'], true) && !$panel) {
       add('Coba jalankan lagi', () => post('start'), 'primary');
     }
     $('hint').textContent = state.state === 'failed'
-      ? 'Alternatif: buka folder project lalu klik dua kali run.bat, atau lihat README.md.'
+      ? 'Cari penyebabnya otomatis: buka localhost/monitoring_domain/?cek=1 (diagnosa). Alternatif: klik dua kali run.bat.'
       : 'Alamat ini (localhost/monitoring_domain) selalu bisa dipakai untuk membuka atau menyalakan aplikasi.';
   }
 

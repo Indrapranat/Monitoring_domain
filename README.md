@@ -16,6 +16,7 @@ komponen, ada kemajuan yang terlihat), lalu membuka dashboard. Klik tombol kunin
 untuk masuk. Lain kali, alamat yang sama langsung membuka dashboard.
 
 Panel kontrol (status, mulai ulang, hentikan): **http://localhost/monitoring_domain/?panel=1**.
+Jika tidak jalan, buka **http://localhost/monitoring_domain/?cek=1**: diagnosa otomatis yang menunjukkan syarat mana yang gagal (Python, internet, izin folder, dsb.) beserta cara memperbaikinya.
 Alamat ini hanya bisa dibuka dari komputer itu sendiri.
 
 Catatan: Apache harus dijalankan dari XAMPP Control Panel (bukan sebagai service Windows)
