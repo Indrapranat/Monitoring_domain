@@ -15,7 +15,7 @@ Halaman itu menyalakan aplikasi sendiri tanpa jendela (pertama kali ±1–2 meni
 komponen, ada kemajuan yang terlihat), lalu membuka dashboard. Klik tombol kuning **Akses Cepat**
 untuk masuk. Lain kali, alamat yang sama langsung membuka dashboard.
 
-Panel kontrol (status, mulai ulang, hentikan): **http://localhost/monitoring_domain/?panel=1**.
+Panel kontrol (status, mulai ulang, hentikan, **Perbarui aplikasi** dari GitHub): **http://localhost/monitoring_domain/?panel=1**.
 Jika tidak jalan, buka **http://localhost/monitoring_domain/?cek=1**: diagnosa otomatis yang menunjukkan syarat mana yang gagal (Python, internet, izin folder, dsb.) beserta cara memperbaikinya.
 Alamat ini hanya bisa dibuka dari komputer itu sendiri.
 
@@ -93,3 +93,17 @@ Pengaturan deteksi di `.env`: `CRS_PARANOIA_LEVEL` (1–4, bawaan 2) menentukan 
 
 Mode pengembangan (`DEV_MODE=true`) menampilkan tombol Akses Cepat tanpa password.
 Matikan (`DEV_MODE=false`) sebelum dipakai di server sungguhan.
+
+## Memperbarui aplikasi (dari GitHub)
+
+Pemasangan awal: pasang [Git for Windows](https://git-scm.com/download/win), lalu
+
+```
+cd C:\xampp\htdocs
+git clone https://github.com/Indrapranat/Monitoring_domain.git monitoring_domain
+```
+
+Buat `.env` dengan token Telegram sendiri (atau salin dari `.env.example`; `run.bat` membuatnya otomatis).
+Setiap ada pembaruan: buka **http://localhost/monitoring_domain/?panel=1** lalu klik
+**Perbarui aplikasi**, atau jalankan `git pull` di folder project lalu mulai ulang aplikasi.
+Dependensi baru dan perubahan tabel database diterapkan otomatis; `.env` dan data tidak tersentuh.

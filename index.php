@@ -98,8 +98,40 @@ function current_state(string $portFile, string $logFile, string $stamp, string 
 }
 
 // --- Aksi ---
+$updateLog = $instance . DIRECTORY_SEPARATOR . 'update.log';
+
+/** Jalankan perintah git di folder project. Return [kode_keluar, keluaran]. */
+function git(string $root, string $args): array {
+    putenv('GIT_TERMINAL_PROMPT=0');  // jangan menunggu input kredensial
+    $out = [];
+    $code = 1;
+    @exec('git -C ' . escapeshellarg($root) . ' ' . $args . ' 2>&1', $out, $code);
+    return [$code, trim(implode("\n", $out))];
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
+    if ($action === 'update') {
+        // Tarik versi terbaru dari GitHub; jika kode berubah, aplikasi dimulai ulang agar yang baru terpakai
+        [$c0, $before] = git($root, 'rev-parse HEAD');
+        [$code, $out] = git($root, 'pull --ff-only');
+        [, $after] = git($root, 'rev-parse HEAD');
+        $changed = $c0 === 0 && $before !== $after;
+        if ($code !== 0 && (stripos($out, 'not recognized') !== false || stripos($out, 'tidak dikenali') !== false)) {
+            $out = "Git belum terpasang di komputer ini. Pasang Git for Windows dari https://git-scm.com/download/win lalu coba lagi.\n" . $out;
+        }
+        file_put_contents($updateLog, date('d/m/Y H:i:s') . "\n" . ($code === 0
+            ? ($changed ? "Diperbarui ke versi terbaru. Aplikasi dimulai ulang.\n" : "Sudah versi terbaru.\n")
+            : "GAGAL memperbarui:\n") . $out);
+        if ($code === 0 && $changed && is_file($pidFile)) {
+            stop_app($pidFile, $portFile, $isWindows);
+            @unlink($stamp);
+            sleep(1);
+            start_app($root, $logFile, $stamp, $isWindows, $stopFlag);
+        }
+        header('Location: ' . strtok($_SERVER['REQUEST_URI'], '?') . '?panel=1');
+        exit;
+    }
     if ($action === 'stop' || $action === 'restart') {
         stop_app($pidFile, $portFile, $isWindows);
         @unlink($stamp);
@@ -235,6 +267,11 @@ if (in_array($state['state'], ['stopped'], true) && !$panel) {
   <p id="lead"></p>
   <span id="badge" class="badge"><span class="dot"></span><span id="badge-text"></span></span>
   <pre id="log" hidden></pre>
+  <?php if ($panel): ?>
+  <?php [, $version] = git($root, 'log -1 --format="%h · %s (%cd)" --date=format:%d/%m/%Y'); ?>
+  <p class="hint" style="margin:16px 0 4px"><b>Versi terpasang:</b> <?= htmlspecialchars($version ?: 'tidak diketahui (bukan hasil git clone)') ?></p>
+  <?php if (is_file($updateLog)): ?><pre><?= htmlspecialchars((string) file_get_contents($updateLog)) ?></pre><?php endif; ?>
+  <?php endif; ?>
   <div class="row" id="actions"></div>
   <p class="hint" id="hint" style="margin-top:20px"></p>
 </main>
@@ -282,6 +319,7 @@ if (in_array($state['state'], ['stopped'], true) && !$panel) {
     } else if (state.state === 'failed' || state.state === 'stopped') {
       add('Coba jalankan lagi', () => post('start'), 'primary');
     }
+    if (PANEL) add('Perbarui aplikasi (dari GitHub)', () => { if (confirm('Tarik versi terbaru dari GitHub? Aplikasi akan dimulai ulang jika ada pembaruan.')) post('update'); });
     $('hint').textContent = state.state === 'failed'
       ? 'Cari penyebabnya otomatis: buka localhost/monitoring_domain/?cek=1 (diagnosa). Alternatif: klik dua kali run.bat.'
       : 'Alamat ini (localhost/monitoring_domain) selalu bisa dipakai untuk membuka atau menyalakan aplikasi.';
