@@ -282,10 +282,24 @@ def stage2(args):
         threading.Thread(target=open_browser, daemon=True).start()
 
     print(f"\n  Aplikasi berjalan di {url}  (tekan Ctrl+C untuk berhenti)\n", flush=True)
+    # Catat port & PID untuk launcher web (index.php): tahu kapan siap dan bisa menghentikan aplikasi
+    instance = os.path.join(ROOT, 'instance')
+    os.makedirs(instance, exist_ok=True)
+    port_file, pid_file = os.path.join(instance, 'app.port'), os.path.join(instance, 'app.pid')
+    with open(port_file, 'w') as f:
+        f.write(str(port))
+    with open(pid_file, 'w') as f:
+        f.write(str(os.getpid()))
     try:
         return subprocess.call([VENV_PY, os.path.join('app', 'app.py')], cwd=ROOT, env=env)
     except KeyboardInterrupt:
         return 0
+    finally:
+        for path in (port_file, pid_file):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
 
 
 if __name__ == '__main__':

@@ -19,6 +19,11 @@ if defined PYEXE goto run
 
 echo.
 echo  Python 3.9 atau lebih baru tidak ditemukan di komputer ini.
+REM Dijalankan tanpa jendela (dari http://localhost/monitoring_domain/): tidak boleh menunggu input
+if defined MD_NOPAUSE (
+    echo  Pasang Python dari https://www.python.org/downloads/ ^(centang "Add python.exe to PATH"^), lalu buka halaman ini lagi.
+    exit /b 1
+)
 where winget >nul 2>&1
 if errorlevel 1 goto manual
 choice /m " Pasang Python 3.12 otomatis sekarang (lewat winget)"
@@ -38,4 +43,4 @@ exit /b 1
 
 :run
 %PYEXE% scripts\bootstrap.py %*
-if errorlevel 1 pause
+if errorlevel 1 if not defined MD_NOPAUSE pause

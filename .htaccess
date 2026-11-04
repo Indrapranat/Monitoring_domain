@@ -1,10 +1,10 @@
-# Folder ini berisi aplikasi Python/Flask, BUKAN aplikasi PHP.
-# Apache hanya boleh menampilkan index.html (petunjuk cara menjalankan);
-# file lain (.env, source code, log, proposal) diblokir.
+# Folder ini berisi aplikasi Python/Flask. Apache hanya menjalankan peluncur index.php
+# (menyalakan aplikasi lalu mengarahkan ke dashboard) dan hanya untuk komputer ini.
+# File lain (.env, source code, log, database, proposal) diblokir.
 Options -Indexes
-DirectoryIndex index.html
+DirectoryIndex index.php
 
 Require all denied
-<FilesMatch "^(index\.html)?$">
-    Require all granted
+<FilesMatch "^(index\.php)?$">
+    Require local
 </FilesMatch>

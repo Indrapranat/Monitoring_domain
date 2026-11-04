@@ -5,12 +5,26 @@ Sistem monitoring multi-domain untuk deteksi gangguan website dengan Rule-Based 
 
 ## Menjalankan (Windows)
 
-1. **Ekstrak** zip ke folder mana saja, misalnya `C:\xampp\htdocs\monitoring_domain`.
-   Jangan menjalankan langsung dari dalam zip.
-2. Klik dua kali **`run.bat`**.
-3. Browser terbuka otomatis. Klik tombol kuning **Akses Cepat** untuk masuk ke dashboard.
+### Cara 1 (disarankan, ada XAMPP): lewat localhost
 
-Jendela hitam yang muncul adalah servernya. Biarkan terbuka; tutup untuk menghentikan aplikasi.
+1. **Ekstrak** zip ke `C:\xampp\htdocs\monitoring_domain` (jangan dari dalam zip).
+2. Buka XAMPP Control Panel, lalu **Start Apache** (MySQL dinyalakan otomatis bila perlu).
+3. Buka **http://localhost/monitoring_domain/** di browser.
+
+Halaman itu menyalakan aplikasi sendiri tanpa jendela (pertama kali ±1–2 menit untuk memasang
+komponen, ada kemajuan yang terlihat), lalu membuka dashboard. Klik tombol kuning **Akses Cepat**
+untuk masuk. Lain kali, alamat yang sama langsung membuka dashboard.
+
+Panel kontrol (status, mulai ulang, hentikan): **http://localhost/monitoring_domain/?panel=1**.
+Alamat ini hanya bisa dibuka dari komputer itu sendiri.
+
+Catatan: Apache harus dijalankan dari XAMPP Control Panel (bukan sebagai service Windows)
+agar Python terbaca. Jika Python belum terpasang, halaman akan menampilkan petunjuknya.
+
+### Cara 2 (tanpa Apache): run.bat
+
+Klik dua kali **`run.bat`** di folder project. Jika Windows memblokir (layar biru SmartScreen),
+klik *More info → Run anyway*. Jendela hitam yang muncul adalah servernya; tutup untuk menghentikan.
 
 Saat pertama kali dijalankan, `run.bat` akan (butuh internet, ±1–3 menit):
 
@@ -61,6 +75,7 @@ Pengaturan deteksi di `.env`: `CRS_PARANOIA_LEVEL` (1–4, bawaan 2) menentukan 
 | "Python tidak ditemukan" padahal sudah dipasang | Tutup jendela, buka lagi `run.bat` (PATH baru terbaca setelah jendela baru) |
 | Dependensi gagal dipasang | Periksa internet, lalu `run.bat --reinstall` |
 | Port 5000 dipakai aplikasi lain | Otomatis pindah ke 5001, 5002, dst. (lihat alamat di jendela hitam) |
+| Halaman localhost/monitoring_domain menampilkan "gagal" | Baca pesan di halaman itu; biasanya Python belum terpasang. Pasang Python 3.12 (centang Add to PATH), start ulang Apache dari Control Panel, buka lagi alamatnya |
 | Ingin memakai MySQL padahal sedang SQLite | Nyalakan XAMPP, ubah `DATABASE_URL=mysql+pymysql://root:@localhost/monitoring_domain` di `.env` |
 | Tombol Akses Cepat tidak ada | Pastikan `DEV_MODE=true` di `.env` |
 
