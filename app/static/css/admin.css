@@ -143,3 +143,38 @@
 .theme-option.active { font-weight: 600; }
 .theme-option .bi-check2 { visibility: hidden; }
 .theme-option.active .bi-check2 { visibility: visible; }
+
+/* --------------------------------------------------------------------------
+   Diagram pohon keputusan (halaman Prioritas ML)
+   -------------------------------------------------------------------------- */
+:root {
+  --tree-split-bg: #f1f5f9; --tree-split-border: #cbd5e1; --tree-text: #0f172a; --tree-muted: #64748b;
+  --tree-edge: #94a3b8; --tree-path: #4f46e5; --tree-label-bg: #ffffff; --tree-label-text: #475569;
+  --tree-p1: #e11d48; --tree-p2: #f59e0b; --tree-p3: #cbd5e1; --tree-p1-text: #ffffff; --tree-p2-text: #1c1917; --tree-p3-text: #334155;
+}
+[data-bs-theme="dark"] {
+  --tree-split-bg: #1f2a40; --tree-split-border: #33415c; --tree-text: #f1f5f9; --tree-muted: #8b98ad;
+  --tree-edge: #4b5a78; --tree-path: #a5b4fc; --tree-label-bg: #0f1729; --tree-label-text: #a8b4c7;
+  --tree-p1: #e11d48; --tree-p2: #f59e0b; --tree-p3: #33415c; --tree-p3-text: #e2e8f0;
+}
+.tree-scroll { overflow: auto; border: 1px solid var(--bs-border-color); border-radius: 14px; padding: 6px; background: var(--bs-body-bg); }
+.tree-svg { display: block; max-width: 100%; height: auto; min-width: 760px; margin: 0 auto; font-family: "Plus Jakarta Sans", system-ui, sans-serif; }
+.tree-split { fill: var(--tree-split-bg); stroke: var(--tree-split-border); stroke-width: 1.5; }
+.tree-leaf.tree-p1 { fill: var(--tree-p1); } .tree-leaf.tree-p2 { fill: var(--tree-p2); } .tree-leaf.tree-p3 { fill: var(--tree-p3); }
+.tree-text { fill: var(--tree-text); font-size: 12.5px; font-weight: 600; }
+.tree-count { fill: var(--tree-muted); font-size: 10.5px; }
+.tree-leaf-title { font-size: 15px; font-weight: 800; fill: var(--tree-p3-text); }
+.tree-leaf-sub { font-size: 11.5px; font-weight: 600; fill: var(--tree-p3-text); }
+.tree-leaf.tree-p1 + .tree-leaf-title, .tree-leaf.tree-p1 ~ text { fill: var(--tree-p1-text); }
+.tree-leaf.tree-p2 ~ text { fill: var(--tree-p2-text); }
+.tree-leaf.tree-p3 ~ text { fill: var(--tree-p3-text); }
+.tree-edge { fill: none; stroke: var(--tree-edge); stroke-width: 1.5; }
+.tree-edge.on-path { stroke: var(--tree-path); stroke-width: 3.5; }
+.tree-edge-label rect { fill: var(--tree-label-bg); stroke: var(--tree-split-border); }
+.tree-edge-label text { fill: var(--tree-label-text); font-size: 10.5px; font-weight: 600; }
+.tree-edge-label.on-path rect { fill: var(--tree-path); stroke: var(--tree-path); }
+.tree-edge-label.on-path text { fill: #fff; }
+[data-bs-theme="dark"] .tree-edge-label.on-path text { fill: #0b1220; }
+.tree-node.on-path .tree-split, .tree-node.on-path .tree-leaf { stroke: var(--tree-path); stroke-width: 3.5; }
+.tree-legend { display: inline-block; width: 14px; height: 14px; border-radius: 4px; }
+.tree-legend.tree-p1 { background: var(--tree-p1); } .tree-legend.tree-p2 { background: var(--tree-p2); } .tree-legend.tree-p3 { background: var(--tree-p3); }

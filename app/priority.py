@@ -227,6 +227,53 @@ def predict(model, case):
     return label, confidence, decision_path(tree, x[0])
 
 
+TREE_SHORT = {
+    'severity_rank': 'Tingkat keparahan', 'hits': 'Jumlah request', 'duration_min': 'Durasi',
+    'repeat_24h': 'Kasus serupa 24 jam', 'server_error_ratio': 'Respons 5xx / gagal',
+    'ok_ratio': 'Respons normal', 'crs_rules': 'Rule CRS cocok',
+}
+_INTEGER_FEATURES = {'severity_rank', 'hits', 'repeat_24h', 'crs_rules'}
+_RATIO_FEATURES = {'server_error_ratio', 'ok_ratio'}
+
+
+def _condition_text(feature_index, threshold):
+    """Teks kondisi untuk bagan, mis. 'Rule OWASP CRS cocok ≤ 3?'. Fitur bilangan bulat dibulatkan ke bawah."""
+    name = FEATURE_NAMES[feature_index]
+    label = TREE_SHORT[name]
+    if name in _INTEGER_FEATURES:
+        return f"{label} ≤ {int(threshold // 1)}?"
+    if name in _RATIO_FEATURES:
+        return f"{label} ≤ {round(threshold * 100)}%?"
+    return f"{label} ≤ {threshold:.1f} menit?"
+
+
+def tree_to_dict(tree_model):
+    """Pohon scikit-learn -> struktur bersarang untuk digambar sebagai bagan.
+
+    Simpul keputusan: {'id', 'text', 'n', 'yes', 'no'}; daun: {'id', 'label', 'n'}.
+    'yes' = kondisi terpenuhi (kiri), 'no' = tidak terpenuhi (kanan).
+    """
+    t = tree_model.tree_
+    classes = [str(c) for c in tree_model.classes_]
+
+    def build(node):
+        if t.children_left[node] == t.children_right[node]:
+            return {'id': int(node), 'label': classes[int(t.value[node][0].argmax())], 'n': int(t.n_node_samples[node])}
+        return {'id': int(node), 'text': _condition_text(int(t.feature[node]), float(t.threshold[node])),
+                'n': int(t.n_node_samples[node]),
+                'yes': build(int(t.children_left[node])), 'no': build(int(t.children_right[node]))}
+
+    return build(0)
+
+
+def visited_nodes(model, case):
+    """ID simpul yang dilewati sebuah kasus di pohon jenisnya (untuk menyorot jalur di bagan)."""
+    tree = model.get(case['kind'])
+    if tree is None:
+        return []
+    return [int(i) for i in tree.decision_path([vectorize(case)]).indices]
+
+
 def decision_path(tree_model, x):
     """Kondisi yang dilalui sampel di pohon, mis. ['Jumlah rule OWASP CRS yang cocok > 4.5']."""
     tree = tree_model.tree_

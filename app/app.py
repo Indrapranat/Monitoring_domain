@@ -401,6 +401,11 @@ def priority_model():
     return priority_state['model']
 
 
+def priority_model_dict():
+    priority_model()
+    return priority_state['model']
+
+
 def incident_case(incident, now=None):
     """Fitur ML untuk satu insiden ketersediaan."""
     end = incident.resolved_at or now or datetime.now()
@@ -1242,6 +1247,10 @@ def priority_page():
                       'recommendation': priority_engine.recommend(sim_case, label, {'ip': '203.0.113.10',
                                                                                     'domain': 'contoh.ac.id',
                                                                                     'path': '/produk', 'params': ['id']})}
+        simulation['nodes'] = priority_engine.visited_nodes(priority_model(), sim_case)
+
+    graphs = {kind: priority_engine.tree_to_dict(tree) for kind, tree in priority_model_dict().items()}
+    active_kind = simulation['case']['kind'] if simulation else next(iter(graphs), None)
 
     since = datetime.now() - timedelta(days=30)
     distribution = defaultdict(int)
@@ -1251,7 +1260,7 @@ def priority_page():
         distribution[p] += 1
     labels = PriorityLabel.query.order_by(PriorityLabel.created_at.desc()).limit(30).all()
     return render_template('priority_model.html', info=info, labels=labels, simulation=simulation,
-                           distribution=distribution, kinds=priority_engine.KINDS,
+                           graphs=graphs, active_kind=active_kind, distribution=distribution, kinds=priority_engine.KINDS,
                            priorities=priority_engine.PRIORITIES, features=priority_engine.NUMERIC_FEATURES)
 
 

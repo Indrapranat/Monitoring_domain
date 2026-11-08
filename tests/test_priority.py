@@ -65,6 +65,40 @@ class PriorityModelTest(unittest.TestCase):
         self.assertIn('5xx', text)
 
 
+class TreeDiagramTest(unittest.TestCase):
+    model = SEED_MODEL[0]
+
+    def test_tree_dict_matches_text_tree(self):
+        for kind, tree in self.model.items():
+            with self.subTest(kind):
+                graph = priority.tree_to_dict(tree)
+
+                def count(node):
+                    return 1 if 'label' in node else count(node['yes']) + count(node['no'])
+                self.assertEqual(count(graph), tree.get_n_leaves())
+                self.assertEqual(graph['n'], tree.tree_.n_node_samples[0])
+
+    def test_conditions_are_readable(self):
+        text = priority.tree_to_dict(self.model['sqli'])['text']
+        self.assertTrue(text.endswith('?') and '≤' in text)
+        self.assertNotIn('0.0', text)  # rasio tampil sebagai persen, bukan desimal mentah
+
+    def test_visited_nodes_follow_prediction_path(self):
+        c = case('sqli', crs_rules=2)
+        nodes = priority.visited_nodes(self.model, c)
+        graph = priority.tree_to_dict(self.model['sqli'])
+        walked, node = [], graph
+        while True:
+            walked.append(node['id'])
+            if 'label' in node:
+                break
+            node = node['yes'] if priority.vectorize(c)[priority.FEATURE_NAMES.index(
+                next(n for n in priority.FEATURE_NAMES if priority.TREE_SHORT[n] in node['text']))] <= float(
+                self.model['sqli'].tree_.threshold[node['id']]) else node['no']
+        self.assertEqual(nodes, walked)
+        self.assertEqual(node['label'], priority.predict(self.model, c)[0])
+
+
 class PriorityIntegrationTest(AppTestCase):
     def setUp(self):
         super().setUp()
@@ -130,6 +164,7 @@ class PriorityIntegrationTest(AppTestCase):
             self.run_check(self.domain, DOWN, i)
         self.ingest([log_line(ip='10.0.0.7', path='/cari?q=1+or+2+kamar', status=200)])
         self.login()
+        self.assertIn('class="tree-svg"', self.client.get('/priority').get_data(as_text=True))
         for url in ['/priority', '/priority?simulate=1&kind=sqli&hits=5&crs_rules=6&server_error_ratio=0.5',
                     '/crs', '/dashboard', '/incidents', '/security']:
             with self.subTest(url):

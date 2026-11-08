@@ -98,10 +98,12 @@
 
 <div class="row g-4 tw-mb-8">
   <!-- Simulator -->
-  <div class="col-xl-5">
+  <div class="col-12">
     {% call card() %}
       {{ card_header('Uji prediksi', 'Isi fitur sebuah kasus; tidak menyimpan apa pun.') }}
       {% set s = simulation.case if simulation else {'kind': 'sqli', 'severity_rank': 2, 'hits': 1, 'duration_min': 0, 'repeat_24h': 0, 'server_error_ratio': 0, 'ok_ratio': 1, 'crs_rules': 1} %}
+      <div class="row g-0">
+      <div class="col-lg-6">
       <form method="GET" class="tw-p-5">
         <input type="hidden" name="simulate" value="1">
         <div class="mb-3">
@@ -120,8 +122,10 @@
         </div>
         <button class="btn btn-primary w-100 tw-font-semibold"><i class="bi bi-play-fill me-1"></i>Prediksi prioritas</button>
       </form>
+      </div>
+      <div class="col-lg-6 tw-border-t lg:tw-border-t-0 lg:tw-border-l tw-border-slate-200">
       {% if simulation %}
-      <div class="tw-border-t tw-border-slate-200 tw-p-5 tw-text-sm">
+      <div class="tw-p-5 tw-text-sm">
         <div class="tw-flex tw-flex-wrap tw-items-center tw-gap-2">
           {{ priority_badge(simulation.label, confidence=simulation.confidence) }}
           <span class="tw-text-slate-600">keyakinan {{ (simulation.confidence * 100) | round | int }}% · pedoman pakar: {{ simulation.expert }}</span>
@@ -133,26 +137,43 @@
         </ol>
         <div class="tw-mt-3 tw-rounded-lg tw-bg-slate-50 tw-p-3 tw-text-slate-700"><i class="bi bi-arrow-return-right"></i> {{ simulation.recommendation }}</div>
       </div>
+      {% else %}
+      <div class="tw-grid tw-h-full tw-place-items-center tw-p-8 tw-text-center tw-text-sm tw-text-slate-500">
+        <div><i class="bi bi-cpu tw-text-3xl tw-text-slate-400"></i><p class="tw-m-0 tw-mt-2">Isi fitur di sebelah kiri lalu klik <strong>Prediksi prioritas</strong>.<br>Jalur keputusannya akan disorot di bagan pohon di bawah.</p></div>
+      </div>
       {% endif %}
+      </div>
+      </div>
     {% endcall %}
   </div>
 
   <!-- Pohon keputusan -->
-  <div class="col-xl-7">
+  <div class="col-12">
     {% call card() %}
-      {{ card_header('Pohon keputusan', 'Hasil pelatihan scikit-learn, dibaca dari atas ke bawah') }}
+      {{ card_header('Pohon keputusan', 'Mulai dari kotak paling atas, ikuti jawaban Ya (kiri) atau Tidak (kanan) sampai kotak berwarna') }}
       <div class="tw-p-5">
         <ul class="nav nav-pills tw-flex-wrap tw-gap-1 tw-mb-3" role="tablist">
-          {% for kind in info.trees %}
+          {% for kind in graphs %}
           <li class="nav-item" role="presentation">
-            <button class="nav-link tw-py-1 tw-px-3 tw-text-xs {{ 'active' if loop.first }}" data-bs-toggle="pill" data-bs-target="#tree-{{ kind }}" type="button" role="tab">{{ kinds[kind] }}</button>
+            <button class="nav-link tw-py-1 tw-px-3 tw-text-xs {{ 'active' if kind == active_kind }}" data-bs-toggle="pill" data-bs-target="#tree-{{ kind }}" type="button" role="tab">{{ kinds[kind] }}</button>
           </li>
           {% endfor %}
         </ul>
+        <div class="tw-mb-3 tw-flex tw-flex-wrap tw-items-center tw-gap-x-4 tw-gap-y-1 tw-text-xs tw-text-slate-500">
+          <span class="tw-inline-flex tw-items-center tw-gap-1.5"><span class="tree-legend tree-p1"></span>P1 Tangani sekarang</span>
+          <span class="tw-inline-flex tw-items-center tw-gap-1.5"><span class="tree-legend tree-p2"></span>P2 Segera periksa</span>
+          <span class="tw-inline-flex tw-items-center tw-gap-1.5"><span class="tree-legend tree-p3"></span>P3 Pantau</span>
+          <span>Angka kecil di kotak = jumlah kasus latih yang melewatinya.</span>
+          {% if simulation %}<span class="tw-font-semibold tw-text-brand-600">Garis tebal = jalur hasil “Uji prediksi”.</span>{% endif %}
+        </div>
         <div class="tab-content">
-          {% for kind, text in info.trees.items() %}
-          <div class="tab-pane fade {{ 'show active' if loop.first }}" id="tree-{{ kind }}" role="tabpanel">
-            <pre class="tw-m-0 tw-max-h-[28rem] tw-overflow-auto tw-rounded-xl tw-bg-slate-900 tw-p-4 tw-text-xs tw-leading-relaxed tw-text-slate-100">{{ text | replace('<=', '≤') }}</pre>
+          {% for kind in graphs %}
+          <div class="tab-pane fade {{ 'show active' if kind == active_kind }}" id="tree-{{ kind }}" role="tabpanel">
+            <div class="tree-scroll"><svg class="tree-svg" data-kind="{{ kind }}" role="img" aria-label="Diagram pohon keputusan {{ kinds[kind] }}"></svg></div>
+            <details class="tw-mt-3 tw-text-xs tw-text-slate-500">
+              <summary class="tw-cursor-pointer">Lihat versi teks</summary>
+              <pre class="tw-m-0 tw-mt-2 tw-max-h-[16rem] tw-overflow-auto tw-rounded-xl tw-bg-slate-900 tw-p-4 tw-leading-relaxed tw-text-slate-100">{{ info.trees[kind] | replace('<=', '≤') }}</pre>
+            </details>
           </div>
           {% endfor %}
         </div>
@@ -185,4 +206,87 @@
   <p class="tw-m-0 tw-p-6 tw-text-sm tw-text-slate-500">Belum ada koreksi. Koreksi prioritas lewat badge prioritas di halaman Insiden atau Keamanan.</p>
   {% endif %}
 {% endcall %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // Menggambar pohon keputusan sebagai bagan SVG (tata letak: daun berjajar, induk di tengah anak-anaknya)
+  const GRAPHS = {{ graphs | tojson }};
+  const VISITED = new Set({{ (simulation.nodes if simulation else []) | tojson }});
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const NODE_W = 150, NODE_H = 60, LEAF_W = 132, LEAF_H = 62, GAP_X = 16, GAP_Y = 76, PAD = 12;
+  const PRIORITY_NAME = { P1: 'Tangani sekarang', P2: 'Segera periksa', P3: 'Pantau' };
+
+  function el(name, attrs = {}, parent) {
+    const node = document.createElementNS(SVG_NS, name);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    if (parent) parent.appendChild(node);
+    return node;
+  }
+  function wrap(text, max = 20) {
+    const lines = []; let line = '';
+    for (const word of text.split(' ')) {
+      if ((line + ' ' + word).trim().length > max && line) { lines.push(line); line = word; } else line = (line + ' ' + word).trim();
+    }
+    if (line) lines.push(line);
+    return lines;
+  }
+
+  function drawTree(svg, root) {
+    // 1) posisi: x dari urutan daun, y dari kedalaman
+    let leafIndex = 0, maxDepth = 0;
+    (function place(n, depth) {
+      n.depth = depth; maxDepth = Math.max(maxDepth, depth);
+      if (n.label) { n.x = leafIndex++; return; }
+      place(n.yes, depth + 1); place(n.no, depth + 1);
+      n.x = (n.yes.x + n.no.x) / 2;
+    })(root, 0);
+    const unit = Math.max(NODE_W, LEAF_W) + GAP_X;
+    const width = Math.max(1, leafIndex) * unit + PAD * 2;
+    const height = (maxDepth + 1) * (NODE_H + GAP_Y) - GAP_Y + PAD * 2;
+    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    svg.setAttribute('width', width); svg.setAttribute('height', height);
+    const cx = n => PAD + (n.x + 0.5) * unit;
+    const top = n => PAD + n.depth * (NODE_H + GAP_Y);
+
+    const edges = el('g', {}, svg), nodes = el('g', {}, svg);
+    (function draw(n) {
+      const w = n.label ? LEAF_W : NODE_W, h = n.label ? LEAF_H : NODE_H;
+      const onPath = VISITED.has(n.id);
+      const g = el('g', { class: 'tree-node' + (onPath ? ' on-path' : '') }, nodes);
+      const x = cx(n) - w / 2, y = top(n);
+      el('rect', { x, y, width: w, height: h, rx: n.label ? 14 : 10,
+                   class: n.label ? 'tree-leaf tree-' + n.label.toLowerCase() : 'tree-split' }, g);
+      if (n.label) {
+        const t1 = el('text', { x: cx(n), y: y + 22, 'text-anchor': 'middle', class: 'tree-leaf-title' }, g);
+        t1.textContent = n.label;
+        const t2 = el('text', { x: cx(n), y: y + 38, 'text-anchor': 'middle', class: 'tree-leaf-sub' }, g);
+        t2.textContent = PRIORITY_NAME[n.label];
+        const t3 = el('text', { x: cx(n), y: y + 53, 'text-anchor': 'middle', class: 'tree-count' }, g);
+        t3.textContent = `${n.n} kasus latih`;
+      } else {
+        const lines = wrap(n.text);
+        lines.forEach((line, i) => {
+          const t = el('text', { x: cx(n), y: y + 21 + i * 16 - (lines.length - 1) * 5, 'text-anchor': 'middle', class: 'tree-text' }, g);
+          t.textContent = line;
+        });
+        const c = el('text', { x: cx(n), y: y + h - 7, 'text-anchor': 'middle', class: 'tree-count' }, g);
+        c.textContent = `${n.n} kasus`;
+        for (const [side, child] of [['yes', n.yes], ['no', n.no]]) {
+          const x1 = cx(n), y1 = y + h, x2 = cx(child), y2 = top(child), my = (y1 + y2) / 2;
+          const both = onPath && VISITED.has(child.id);
+          el('path', { d: `M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2}`, class: 'tree-edge' + (both ? ' on-path' : '') }, edges);
+          const lx = (x1 + x2) / 2 + (side === 'yes' ? -2 : 2), ly = my - 4;
+          const badge = el('g', { class: 'tree-edge-label' + (both ? ' on-path' : '') }, edges);
+          el('rect', { x: lx - 17, y: ly - 11, width: 34, height: 17, rx: 8 }, badge);
+          const bt = el('text', { x: lx, y: ly + 1.5, 'text-anchor': 'middle' }, badge);
+          bt.textContent = side === 'yes' ? 'Ya' : 'Tidak';
+          draw(child);
+        }
+      }
+    })(root);
+  }
+
+  document.querySelectorAll('.tree-svg').forEach(svg => drawTree(svg, GRAPHS[svg.dataset.kind]));
+</script>
 {% endblock %}
