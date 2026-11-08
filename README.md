@@ -107,3 +107,5 @@ Buat `.env` dengan token Telegram sendiri (atau salin dari `.env.example`; `run.
 Setiap ada pembaruan: buka **http://localhost/monitoring_domain/?panel=1** lalu klik
 **Perbarui aplikasi**, atau jalankan `git pull` di folder project lalu mulai ulang aplikasi.
 Dependensi baru dan perubahan tabel database diterapkan otomatis; `.env` dan data tidak tersentuh.
+
+Instalasi baru otomatis terisi 14 domain UNDIPA (`app/data/seed_domains.json`) sebagai daftar awal. Hanya sekali dan hanya bila daftar domain kosong; nonaktifkan dengan `SEED_DOMAINS=false` di `.env`.

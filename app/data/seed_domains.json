@@ -1,0 +1,19 @@
+{
+  "keterangan": "Daftar domain awal untuk instalasi baru (diisi sekali jika daftar domain masih kosong). Nonaktifkan dengan SEED_DOMAINS=false di .env.",
+  "domains": [
+    {"nomor": 1,  "url": "https://site.undipa.ac.id",       "nama": "Website utama UNDIPA",        "kategori": "Portal"},
+    {"nomor": 2,  "url": "https://siska.undipa.ac.id",      "nama": "Siska / Layanan Akademik",    "kategori": "Akademik"},
+    {"nomor": 3,  "url": "https://divlearn.undipa.ac.id",   "nama": "Divlearn",                    "kategori": "E-learning"},
+    {"nomor": 4,  "url": "https://elibrary.undipa.ac.id",   "nama": "Digital Library",             "kategori": "Perpustakaan"},
+    {"nomor": 5,  "url": "https://ejurnal.undipa.ac.id",    "nama": "E-Journal",                   "kategori": "Penelitian"},
+    {"nomor": 6,  "url": "https://konsultasi.undipa.ac.id", "nama": "Penasehat Akademik",          "kategori": "Bimbingan"},
+    {"nomor": 7,  "url": "https://magang.undipa.ac.id",     "nama": "Kuliah Kerja Lapangan",       "kategori": "Akademik"},
+    {"nomor": 8,  "url": "https://berdampak.undipa.ac.id",  "nama": "MBKM/Berdampak",              "kategori": "Kemahasiswaan"},
+    {"nomor": 9,  "url": "https://admisi.undipa.ac.id",     "nama": "PMB",                         "kategori": "Penerimaan"},
+    {"nomor": 10, "url": "https://pasca.undipa.ac.id",      "nama": "Pascasarjana",                "kategori": "Akademik"},
+    {"nomor": 11, "url": "https://inbistek.undipa.ac.id",   "nama": "Inkubator Bisnis",            "kategori": "Bisnis"},
+    {"nomor": 12, "url": "https://sdm-alt.undipa.ac.id",    "nama": "Human Resource Information",  "kategori": "Kepegawaian"},
+    {"nomor": 13, "url": "https://ekskul.undipa.ac.id",     "nama": "Ekstrakurikuler",             "kategori": "Kemahasiswaan"},
+    {"nomor": 14, "url": "https://upm.undipa.ac.id",        "nama": "Penjaminan Mutu",             "kategori": "Mutu"}
+  ]
+}

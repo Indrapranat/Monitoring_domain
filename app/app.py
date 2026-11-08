@@ -1642,12 +1642,39 @@ def seed_rules():
         logging.info(f"Aturan bawaan kategori {category} dibuat.")
 
 
+SEED_DOMAINS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'seed_domains.json')
+
+
+def seed_domains():
+    """Isi daftar domain awal pada instalasi baru. Hanya sekali per instalasi dan hanya bila daftar
+    domain kosong, jadi domain yang sudah ada tidak disentuh dan domain yang sengaja dihapus
+    tidak muncul lagi. Nonaktifkan dengan SEED_DOMAINS=false. Return jumlah domain yang ditambahkan."""
+    if os.getenv('SEED_DOMAINS', 'true').lower() in ('0', 'false', 'no'):
+        return 0
+    flag = os.path.join(INSTANCE_DIR, 'domains_seeded')
+    if os.path.exists(flag):
+        return 0
+    added = 0
+    if Domain.query.count() == 0 and os.path.isfile(SEED_DOMAINS_FILE):
+        with open(SEED_DOMAINS_FILE, encoding='utf-8') as f:
+            for item in json.load(f)['domains']:
+                db.session.add(Domain(nomor=item['nomor'], nama=item['url'], status='Normal', fail_streak=0))
+                added += 1
+        db.session.commit()
+        logging.info(f"Daftar domain awal: {added} domain ditambahkan (dicek otomatis oleh scheduler).")
+    os.makedirs(INSTANCE_DIR, exist_ok=True)
+    with open(flag, 'w') as f:
+        f.write(datetime.now().isoformat())
+    return added
+
+
 def init_db():
     ensure_database()
     with app.app_context():
         db.create_all()  # Buat tabel baru (rules, incidents) jika belum ada
         upgrade_schema()
         seed_rules()
+        seed_domains()
         if DEV_MODE:
             get_or_create_dev_user()
         priority_model()  # muat model prioritas (atau latih jika belum ada)

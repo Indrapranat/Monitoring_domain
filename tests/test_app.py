@@ -176,6 +176,36 @@ class PagesTest(AppTestCase):
         self.assertEqual(d.status, 'Critical')
 
 
+class SeedDomainsTest(AppTestCase):
+    def setUp(self):
+        super().setUp()
+        self.flag = os.path.join(monitoring.INSTANCE_DIR, 'domains_seeded')
+        if os.path.exists(self.flag):
+            os.remove(self.flag)
+
+    def test_fresh_install_gets_starter_list_once(self):
+        self.assertEqual(monitoring.seed_domains(), 14)
+        first = Domain.query.order_by(Domain.nomor).first()
+        self.assertEqual((first.nomor, first.nama, first.status), (1, 'https://site.undipa.ac.id', 'Normal'))
+        self.assertEqual(Domain.query.count(), 14)
+        # dihapus sengaja oleh admin -> tidak muncul lagi saat restart
+        Domain.query.delete()
+        db.session.commit()
+        self.assertEqual(monitoring.seed_domains(), 0)
+        self.assertEqual(Domain.query.count(), 0)
+
+    def test_existing_domains_are_never_touched(self):
+        self.add_domain('http://milik-sendiri.test')
+        self.assertEqual(monitoring.seed_domains(), 0)
+        self.assertEqual([d.nama for d in Domain.query], ['http://milik-sendiri.test'])
+        self.assertTrue(os.path.exists(self.flag))  # tidak akan diisi lagi walau nanti dikosongkan
+
+    def test_can_be_disabled(self):
+        with mock.patch.dict(os.environ, {'SEED_DOMAINS': 'false'}):
+            self.assertEqual(monitoring.seed_domains(), 0)
+        self.assertEqual(Domain.query.count(), 0)
+
+
 class EditDomainTest(AppTestCase):
     def test_changing_url_closes_old_incident_silently(self):
         d = self.add_domain('http://domain-lama.test')
