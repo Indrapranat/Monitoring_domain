@@ -16,7 +16,8 @@
   <div class="col-xl-5">
     <form method="POST" class="needs-validation tw-rounded-2xl tw-border tw-border-slate-200 tw-bg-white tw-p-6" novalidate>
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <h2 class="tw-mb-4 tw-text-base tw-font-semibold tw-text-slate-900">URL domain</h2>
+      <input type="hidden" name="next" value="{{ next_page }}">
+      <h2 class="tw-mb-4 tw-text-base tw-font-semibold tw-text-slate-900">Data domain</h2>
       <div class="mb-4">
         <label for="domain" class="form-label tw-text-sm tw-font-semibold tw-text-slate-900">URL</label>
         <div class="input-group">
@@ -26,9 +27,13 @@
         </div>
         <div class="form-text">Setelah disimpan, domain langsung dicek ulang.</div>
       </div>
+      <div class="mb-4">
+        <label for="nomor" class="form-label tw-text-sm tw-font-semibold tw-text-slate-900">Nomor Urut</label>
+        <input type="number" min="1" class="form-control tw-max-w-[10rem]" id="nomor" name="nomor" value="{{ domain.nomor or '' }}">
+      </div>
       <div class="d-flex gap-2 tw-border-t tw-border-slate-100 tw-pt-5">
         <button type="submit" class="btn btn-primary tw-font-semibold"><i class="bi bi-check-lg me-1"></i>Simpan</button>
-        <a href="{{ url_for('dashboard') }}" class="btn btn-light">Batal</a>
+        <a href="{{ url_for('add_domain') if next_page == 'kelola' else url_for('dashboard') }}" class="btn btn-light">Batal</a>
       </div>
     </form>
   </div>

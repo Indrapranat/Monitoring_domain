@@ -1124,8 +1124,11 @@ def domain_history(id):
 @login_required
 def add_domain():
     if request.method == 'POST':
-        nomor = request.form.get('nomor') or None
+        nomor = (request.form.get('nomor') or '').strip() or None
         domain_name = (request.form.get('nama') or '').strip()
+        if nomor is not None and not (nomor.isdigit() and 0 < int(nomor) < 100000):
+            flash("Nomor urut harus berupa angka positif.", "error")
+            return redirect(url_for('add_domain'))
 
         if not domain_name:
             flash("Nama domain tidak boleh kosong.", "error")
@@ -1139,8 +1142,7 @@ def add_domain():
             flash("Domain sudah terdaftar.", "error")
             return redirect(url_for('add_domain'))
 
-        if nomor is None:
-            nomor = (db.session.query(func.max(Domain.nomor)).scalar() or 0) + 1
+        nomor = int(nomor) if nomor is not None else (db.session.query(func.max(Domain.nomor)).scalar() or 0) + 1
 
         new_domain = Domain(nomor=nomor, nama=domain_name, status='Normal', fail_streak=0)
         db.session.add(new_domain)
@@ -1150,10 +1152,12 @@ def add_domain():
         threading.Thread(target=logos.refresh_logo, args=(new_domain.id, domain_name), daemon=True).start()
 
         flash(f"Domain {display_host(domain_name)} ditambahkan dengan status {severity}.", "success")
-        return redirect(url_for('dashboard'))
+        return redirect(url_for('add_domain'))  # tetap di halaman Kelola Domain agar bisa menambah lagi
 
     next_nomor = (db.session.query(func.max(Domain.nomor)).scalar() or 0) + 1
-    return render_template('add_domain.html', next_nomor=next_nomor)
+    latest, uptime, _ = domain_overview()
+    return render_template('add_domain.html', next_nomor=next_nomor, latest=latest, uptime=uptime,
+                           domains=Domain.query.order_by(Domain.nomor, Domain.id).all())
 
 
 @app.route('/edit-domain/<int:id>', methods=['GET', 'POST'])
@@ -1167,9 +1171,15 @@ def edit_domain(id):
     if request.method == 'POST':
         new_url = normalize_url(request.form.get('domain', ''))
         duplicate = Domain.query.filter(Domain.nama == new_url, Domain.id != id).first()
-        if len(new_url) <= len('http://') or duplicate:
+        if len(new_url) <= len('http://') or len(new_url) > 255 or duplicate:
             flash("URL tidak valid atau sudah dipakai domain lain.", "error")
-            return redirect(url_for('edit_domain', id=id))
+            return redirect(url_for('edit_domain', id=id, next=request.form.get('next')))
+        nomor = (request.form.get('nomor') or '').strip()
+        if nomor and not (nomor.isdigit() and 0 < int(nomor) < 100000):
+            flash("Nomor urut harus berupa angka positif.", "error")
+            return redirect(url_for('edit_domain', id=id, next=request.form.get('next')))
+        if nomor:
+            domain.nomor = int(nomor)
 
         if new_url != domain.nama:
             logos.forget_logo(domain.id)  # logo diambil ulang dari URL baru
@@ -1181,9 +1191,9 @@ def edit_domain(id):
         record_check(domain, probe(new_url), load_rules())
         db.session.commit()
         flash("Domain berhasil diperbarui dan dicek ulang.", "success")
-        return redirect(url_for('dashboard'))
+        return redirect(url_for('add_domain') if request.form.get('next') == 'kelola' else url_for('dashboard'))
 
-    return render_template('edit_domain.html', domain=domain)
+    return render_template('edit_domain.html', domain=domain, next_page=request.args.get('next', ''))
 
 
 @app.route('/delete-domain/<int:id>', methods=['DELETE'])

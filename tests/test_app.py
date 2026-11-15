@@ -176,6 +176,41 @@ class PagesTest(AppTestCase):
         self.assertEqual(d.status, 'Critical')
 
 
+class ManageDomainsTest(AppTestCase):
+    def setUp(self):
+        super().setUp()
+        self.login()
+
+    def test_manage_page_lists_domains_with_actions(self):
+        d = self.add_domain('https://satu.test')
+        html = self.client.get('/add_domain').get_data(as_text=True)
+        self.assertIn('Kelola Domain', html)
+        self.assertIn('Daftar domain (1)', html)
+        self.assertIn(f'/edit-domain/{d.id}?next=kelola', html)
+        self.assertIn('js-delete', html)
+
+    def test_add_stays_on_manage_page_and_validates_number(self):
+        with mock.patch.object(monitoring, 'probe', return_value=OK):
+            resp = self.client.post('/add_domain', data={'nama': 'baru.test'})
+        self.assertTrue(resp.headers['Location'].endswith('/add_domain'))
+        self.assertEqual(Domain.query.one().nama, 'http://baru.test')
+        self.client.post('/add_domain', data={'nama': 'lain.test', 'nomor': 'abc'})
+        self.assertEqual(Domain.query.count(), 1)  # nomor tidak valid ditolak
+
+    def test_edit_url_and_number_returns_to_manage_page(self):
+        d = self.add_domain('http://lama.test')
+        with mock.patch.object(monitoring, 'probe', return_value=OK):
+            resp = self.client.post(f'/edit-domain/{d.id}', data={'domain': 'https://baru.test', 'nomor': '7', 'next': 'kelola'})
+        self.assertTrue(resp.headers['Location'].endswith('/add_domain'))
+        self.assertEqual((d.nama, d.nomor), ('https://baru.test', 7))
+
+    def test_delete_domain_removes_everything(self):
+        d = self.add_domain()
+        self.run_check(d, DOWN, 0)
+        self.assertEqual(self.client.delete(f'/delete-domain/{d.id}').status_code, 200)
+        self.assertEqual((Domain.query.count(), DomainHistory.query.count()), (0, 0))
+
+
 class SeedDomainsTest(AppTestCase):
     def setUp(self):
         super().setUp()

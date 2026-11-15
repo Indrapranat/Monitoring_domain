@@ -1,54 +1,114 @@
 {% extends '_app_base.html' %}
+{% from '_macros.html' import status_badge, domain_logo, uptime_bar, rt, card, card_header %}
 
-{% block title %}Tambah Domain{% endblock %}
+{% block title %}Kelola Domain{% endblock %}
 {% block breadcrumb %}
   <nav class="tw-text-sm tw-text-slate-500" aria-label="breadcrumb">
     <a href="{{ url_for('dashboard') }}" class="tw-text-slate-500 tw-no-underline hover:tw-text-slate-900">Dashboard</a>
-    <i class="bi bi-chevron-right tw-mx-1 tw-text-xs"></i> <span class="tw-text-slate-900">Tambah Domain</span>
+    <i class="bi bi-chevron-right tw-mx-1 tw-text-xs"></i> <span class="tw-text-slate-900">Kelola Domain</span>
   </nav>
 {% endblock %}
-{% block page_title %}Tambah Domain{% endblock %}
-{% block page_subtitle %}Domain akan langsung dicek sekali, lalu dipantau otomatis setiap {{ check_interval }} detik.{% endblock %}
+{% block page_title %}Kelola Domain{% endblock %}
+{% block page_subtitle %}Tambah, ubah, atau hapus domain yang dipantau. Setiap domain dicek otomatis tiap {{ check_interval }} detik.{% endblock %}
 
 {% block content %}
-<div class="row g-4">
-  <div class="col-lg-7 col-xl-6">
-    <form method="POST" action="{{ url_for('add_domain') }}" class="needs-validation tw-rounded-2xl tw-border tw-border-slate-200 tw-bg-white tw-p-6" novalidate>
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <div class="mb-4">
+<!-- Tambah domain -->
+{% call card('tw-mb-6') %}
+  {{ card_header('Tambah domain', 'Langsung dicek sekali setelah ditambahkan. Tanpa http:// atau https://, sistem menambahkan http:// otomatis.') }}
+  <form method="POST" action="{{ url_for('add_domain') }}" class="needs-validation tw-p-5" novalidate>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="row g-3 align-items-start">
+      <div class="col-lg">
         <label for="nama" class="form-label tw-text-sm tw-font-semibold tw-text-slate-900">URL / Nama Domain</label>
         <div class="input-group">
           <span class="input-group-text tw-bg-slate-50"><i class="bi bi-globe2"></i></span>
-          <input type="text" class="form-control" id="nama" name="nama" placeholder="contoh: www.undipa.ac.id" required autofocus>
+          <input type="text" class="form-control" id="nama" name="nama" placeholder="contoh: https://site.undipa.ac.id" maxlength="255" required>
           <div class="invalid-feedback">Nama domain wajib diisi.</div>
         </div>
-        <div class="form-text">Jika tanpa <code>http://</code> atau <code>https://</code>, sistem menambahkan <code>http://</code> otomatis.</div>
       </div>
-
-      <div class="mb-4">
-        <label for="nomor" class="form-label tw-text-sm tw-font-semibold tw-text-slate-900">Nomor Urut <span class="tw-font-normal tw-text-slate-400">(opsional)</span></label>
-        <input type="number" min="1" class="form-control tw-max-w-[10rem]" id="nomor" name="nomor" placeholder="{{ next_nomor }}">
-        <div class="form-text">Kosongkan untuk memakai nomor berikutnya ({{ next_nomor }}).</div>
+      <div class="col-lg-2 col-sm-4">
+        <label for="nomor" class="form-label tw-text-sm tw-font-semibold tw-text-slate-900">No. urut <span class="tw-font-normal tw-text-slate-400">(opsional)</span></label>
+        <input type="number" min="1" class="form-control" id="nomor" name="nomor" placeholder="{{ next_nomor }}">
       </div>
-
-      <div class="d-flex gap-2 tw-border-t tw-border-slate-100 tw-pt-5">
-        <button type="submit" class="btn btn-primary tw-font-semibold" id="submit-btn">
+      <div class="col-lg-auto col-sm-8 tw-self-end">
+        <button type="submit" class="btn btn-primary tw-font-semibold tw-w-full" id="submit-btn">
           <span class="spinner-border spinner-border-sm me-1 d-none" aria-hidden="true"></span>
           <i class="bi bi-plus-lg me-1"></i>Tambah &amp; Cek
         </button>
-        <a href="{{ url_for('dashboard') }}" class="btn btn-light">Batal</a>
       </div>
-    </form>
-  </div>
+    </div>
+  </form>
+{% endcall %}
 
-  <div class="col-lg-5 col-xl-4">
-    <div class="tw-rounded-2xl tw-bg-slate-900 tw-p-6 tw-text-slate-300">
-      <h2 class="tw-text-sm tw-font-semibold tw-text-white"><i class="bi bi-lightbulb me-1 tw-text-amber-300"></i>Yang terjadi setelah ditambahkan</h2>
-      <ol class="tw-m-0 tw-mt-3 tw-space-y-2 tw-pl-4 tw-text-sm">
-        <li>Sistem mengirim request HTTP dan mengukur kode status serta waktu respons.</li>
-        <li>Rule engine mengklasifikasikan hasilnya menjadi <strong class="tw-text-emerald-300">Normal</strong>, <strong class="tw-text-amber-300">Warning</strong>, atau <strong class="tw-text-rose-300">Critical</strong>.</li>
-        <li>Jika {{ confirm_checks }}× berturut-turut tidak Normal, insiden dibuka dan notifikasi dikirim ke Telegram. Saat pulih, notifikasi pemulihan dikirim.</li>
-      </ol>
+<!-- Daftar domain -->
+{% call card() %}
+  {% call card_header('Daftar domain (' ~ (domains | length) ~ ')') %}
+    <div class="tw-relative">
+      <i class="bi bi-search tw-absolute tw-left-3 tw-top-1/2 -tw-translate-y-1/2 tw-text-slate-400 tw-text-sm"></i>
+      <input id="domain-search" type="search" class="form-control form-control-sm tw-pl-8" placeholder="Cari domain..." aria-label="Cari domain">
+    </div>
+  {% endcall %}
+
+  {% if domains %}
+  <div class="table-responsive">
+    <table class="table table-hover align-middle tw-m-0 tw-text-sm" id="domain-table">
+      <thead class="tw-text-xs tw-uppercase tw-tracking-wide">
+        <tr><th>No</th><th>Domain</th><th>Status</th><th class="tw-text-end">Respons</th><th>Uptime 24j</th><th>Log agent</th><th class="tw-text-end">Aksi</th></tr>
+      </thead>
+      <tbody>
+        {% for d in domains %}
+        {% set last = latest.get(d.id) %}
+        <tr data-name="{{ d.nama | lower }}">
+          <td class="tw-text-slate-400 tw-tabular-nums">{{ d.nomor or '—' }}</td>
+          <td class="tw-max-w-[22rem]">
+            <div class="tw-flex tw-items-center tw-gap-2.5 tw-min-w-0">
+              {{ domain_logo(d, 30) }}
+              <div class="tw-min-w-0">
+                <a href="{{ url_for('domain_history', id=d.id) }}" class="tw-block tw-truncate tw-font-semibold tw-text-slate-900 tw-no-underline hover:tw-text-brand-600">{{ d.nama | host }}</a>
+                <a href="{{ d.nama }}" target="_blank" rel="noopener" class="tw-block tw-truncate tw-text-xs tw-text-slate-500 tw-no-underline hover:tw-text-brand-600" title="{{ d.nama }}">{{ d.nama }} <i class="bi bi-box-arrow-up-right"></i></a>
+              </div>
+            </div>
+          </td>
+          <td>{{ status_badge(d.status) }}</td>
+          <td class="tw-text-end tw-text-xs tw-tabular-nums tw-whitespace-nowrap tw-text-slate-600">{{ rt(last.response_time_ms if last else None) }}</td>
+          <td>{{ uptime_bar(uptime.get(d.id)) }}</td>
+          <td>
+            {% if d.agent_token %}<span class="tw-inline-flex tw-items-center tw-gap-1 tw-text-xs tw-font-medium tw-text-emerald-700"><i class="bi bi-shield-check"></i>Aktif</span>
+            {% else %}<span class="tw-text-xs tw-text-slate-400">—</span>{% endif %}
+          </td>
+          <td class="tw-text-end tw-whitespace-nowrap">
+            <button type="button" class="btn btn-sm btn-light js-check" data-id="{{ d.id }}" title="Cek sekarang" aria-label="Cek sekarang {{ d.nama }}"><i class="bi bi-arrow-repeat"></i></button>
+            <a href="{{ url_for('edit_domain', id=d.id, next='kelola') }}" class="btn btn-sm btn-light" title="Edit" aria-label="Edit {{ d.nama }}"><i class="bi bi-pencil"></i></a>
+            <button type="button" class="btn btn-sm btn-light tw-text-rose-600 js-delete" data-id="{{ d.id }}" data-name="{{ d.nama | host }}" title="Hapus" aria-label="Hapus {{ d.nama }}"><i class="bi bi-trash"></i></button>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p id="no-result" class="tw-hidden tw-m-0 tw-p-8 tw-text-center tw-text-sm tw-text-slate-500">Tidak ada domain yang cocok.</p>
+  {% else %}
+  <div class="tw-p-12 tw-text-center">
+    <span class="tw-mx-auto tw-grid tw-place-items-center tw-w-12 tw-h-12 tw-rounded-full tw-bg-brand-50 tw-text-brand-600 tw-text-xl"><i class="bi bi-globe2"></i></span>
+    <h3 class="tw-mt-4 tw-text-base tw-font-semibold tw-text-slate-900">Belum ada domain</h3>
+    <p class="tw-m-0 tw-text-sm tw-text-slate-500">Tambahkan domain pertama lewat formulir di atas.</p>
+  </div>
+  {% endif %}
+{% endcall %}
+
+<!-- Konfirmasi hapus -->
+<div class="modal fade" id="deleteModal" tabindex="-1" aria-labelledby="deleteModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-sm">
+    <div class="modal-content tw-rounded-2xl border-0 tw-shadow-2xl">
+      <div class="modal-body tw-p-6 tw-text-center">
+        <span class="tw-mx-auto tw-grid tw-place-items-center tw-w-12 tw-h-12 tw-rounded-full tw-bg-rose-50 tw-text-rose-600 tw-text-xl"><i class="bi bi-trash"></i></span>
+        <h2 class="tw-mt-4 tw-text-lg tw-font-semibold tw-text-slate-900" id="deleteModalLabel">Hapus domain?</h2>
+        <p class="tw-text-sm tw-text-slate-500 tw-break-all"><strong id="delete-name"></strong> beserta seluruh riwayat, insiden, dan data serangannya akan dihapus permanen.</p>
+        <div class="d-flex gap-2 tw-mt-5">
+          <button type="button" class="btn btn-light flex-fill" data-bs-dismiss="modal">Batal</button>
+          <button type="button" class="btn btn-danger flex-fill" id="delete-confirm">Hapus</button>
+        </div>
+      </div>
     </div>
   </div>
 </div>
@@ -56,7 +116,7 @@
 
 {% block scripts %}
 <script>
-  // Validasi + indikator loading (pengecekan domain bisa memakan waktu hingga 5 detik)
+  // Validasi + indikator loading (pengecekan domain bisa memakan waktu hingga 10 detik)
   document.querySelector('form.needs-validation').addEventListener('submit', e => {
     const form = e.target;
     if (!form.checkValidity()) { e.preventDefault(); form.classList.add('was-validated'); return; }
@@ -65,5 +125,44 @@
     btn.querySelector('.spinner-border').classList.remove('d-none');
     btn.querySelector('.bi').classList.add('d-none');
   });
+
+  // Pencarian
+  const search = document.getElementById('domain-search');
+  search?.addEventListener('input', () => {
+    const q = search.value.trim().toLowerCase();
+    let shown = 0;
+    document.querySelectorAll('#domain-table tbody tr').forEach(tr => {
+      const ok = tr.dataset.name.includes(q);
+      tr.classList.toggle('d-none', !ok);
+      if (ok) shown++;
+    });
+    document.getElementById('no-result').classList.toggle('tw-hidden', shown > 0);
+  });
+
+  // Hapus lewat modal konfirmasi
+  const deleteModal = new bootstrap.Modal('#deleteModal');
+  let deleteId = null;
+  document.querySelectorAll('.js-delete').forEach(btn => btn.addEventListener('click', () => {
+    deleteId = btn.dataset.id;
+    document.getElementById('delete-name').textContent = btn.dataset.name;
+    deleteModal.show();
+  }));
+  document.getElementById('delete-confirm')?.addEventListener('click', async e => {
+    e.target.disabled = true;
+    try {
+      const res = await fetch(`/delete-domain/${deleteId}`, { method: 'DELETE', headers: { 'X-CSRFToken': CSRF_TOKEN } });
+      if (!res.ok) throw new Error();
+    } catch { alert('Gagal menghapus domain.'); }
+    location.reload();  // pesan hasil tampil sebagai toast dari flash
+  });
+
+  // Cek satu domain sekarang
+  document.querySelectorAll('.js-check').forEach(btn => btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+    const res = await fetch(`/domains/${btn.dataset.id}/check`, { method: 'POST', headers: { 'X-CSRFToken': CSRF_TOKEN, 'X-Requested-With': 'fetch' } });
+    if (!res.ok) alert((await res.json().catch(() => ({}))).error || 'Pengecekan gagal.');
+    location.reload();
+  }));
 </script>
 {% endblock %}
