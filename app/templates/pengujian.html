@@ -1,0 +1,308 @@
+{% extends '_app_base.html' %}
+{% from '_macros.html' import card, card_header %}
+
+{% block title %}Pengujian{% endblock %}
+{% block breadcrumb %}<span class="tw-text-sm tw-text-slate-500">Pengujian</span>{% endblock %}
+{% block page_title %}Pengujian Sistem{% endblock %}
+{% block page_subtitle %}Simulasi serangan, pencarian bug, dan uji beban terhadap salinan aplikasi di komputer ini.{% endblock %}
+
+{% macro hasil_badge(status) -%}
+  {% set color, icon = {'Lulus': ('emerald', 'bi-check-circle-fill'), 'Gagal': ('rose', 'bi-x-octagon-fill'), 'Batas': ('amber', 'bi-exclamation-triangle-fill')}.get(status, ('slate', 'bi-question-circle-fill')) %}
+  <span class="tw-inline-flex tw-items-center tw-gap-1 tw-whitespace-nowrap tw-rounded-full tw-bg-{{ color }}-50 tw-px-2.5 tw-py-1 tw-text-xs tw-font-semibold tw-text-{{ color }}-700"><i class="bi {{ icon }} tw-text-[11px]"></i>{{ status }}</span>
+{%- endmacro %}
+
+{% block content %}
+<div class="tw-mb-4 tw-flex tw-items-start tw-gap-3 tw-rounded-xl tw-bg-emerald-50 tw-px-4 tw-py-3 tw-text-sm tw-text-emerald-700">
+  <i class="bi bi-shield-lock-fill"></i>
+  <span><strong>Aman untuk data asli.</strong> Pengujian memakai database terpisah, Telegram tiruan, dan hanya menyerang server uji di komputer ini (127.0.0.1). Domain yang dimonitor tidak disentuh.</span>
+</div>
+
+{% if kendala and not keadaan.berjalan %}
+<div class="tw-mb-4 tw-flex tw-items-start tw-gap-3 tw-rounded-xl tw-bg-amber-50 tw-px-4 tw-py-3 tw-text-sm tw-text-amber-700" role="alert">
+  <i class="bi bi-exclamation-triangle-fill"></i><span>{{ kendala }}</span>
+</div>
+{% endif %}
+
+<div class="tw-grid tw-gap-4 sm:tw-grid-cols-2 xl:tw-grid-cols-4">
+  {% for kunci, j in jenis.items() %}
+  {% call card('tw-flex tw-flex-col tw-p-5') %}
+    <div class="tw-flex tw-items-center tw-gap-3">
+      <span class="tw-grid tw-place-items-center tw-w-10 tw-h-10 tw-shrink-0 tw-rounded-lg tw-bg-brand-50 tw-text-brand-600"><i class="bi {{ j.ikon }}"></i></span>
+      <div>
+        <h2 class="tw-m-0 tw-text-sm tw-font-semibold tw-text-slate-900">{{ j.nama }}</h2>
+        <p class="tw-m-0 tw-text-xs tw-text-slate-500">{{ j.lama }}</p>
+      </div>
+    </div>
+    <p class="tw-mt-3 tw-mb-4 tw-text-xs tw-text-slate-500">{{ j.ket }}</p>
+    <form method="POST" action="{{ url_for('testing_start') }}" class="tw-mt-auto"
+          {% if 'A' in j.bagian %}data-confirm="{{ j.nama }} memakan waktu beberapa menit dan membuat laptop bekerja berat. Lanjutkan?"{% endif %}>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="jenis" value="{{ kunci }}">
+      {% if 'A' in j.bagian %}
+      <div class="form-check tw-mb-2 tw-text-xs">
+        <input class="form-check-input" type="checkbox" name="cepat" value="1" id="cepat-{{ kunci }}">
+        <label class="form-check-label tw-text-slate-600" for="cepat-{{ kunci }}">Ukuran beban kecil (cepat, untuk demo)</label>
+      </div>
+      {% endif %}
+      <button class="btn btn-sm {{ 'btn-primary' if kunci == 'semua' else 'btn-outline-primary' }} tw-w-full" {% if keadaan.berjalan or kendala %}disabled{% endif %}>
+        <i class="bi bi-play-fill"></i> Jalankan
+      </button>
+    </form>
+  {% endcall %}
+  {% endfor %}
+</div>
+
+<div id="progres" class="tw-mt-6" {% if not (keadaan.berjalan or keadaan.gagal_jalan or keadaan.dihentikan) %}hidden{% endif %}>
+{% call card() %}
+  <div class="tw-flex tw-flex-wrap tw-items-center tw-justify-between tw-gap-3 tw-border-b tw-border-slate-200 tw-px-5 tw-py-4">
+    <div>
+      <h2 class="tw-m-0 tw-flex tw-items-center tw-gap-2 tw-text-base tw-font-semibold tw-text-slate-900">
+        <span id="p-spinner" class="spinner-border spinner-border-sm tw-text-brand-600" aria-hidden="true"></span>
+        <span id="p-judul">Pengujian</span>
+      </h2>
+      <p class="tw-m-0 tw-mt-0.5 tw-text-xs tw-text-slate-500" id="p-ket" aria-live="polite"></p>
+    </div>
+    <form method="POST" action="{{ url_for('testing_stop') }}" id="p-stop" data-confirm="Hentikan pengujian yang sedang berjalan? Hasilnya tidak akan disimpan.">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-sm btn-outline-danger"><i class="bi bi-stop-fill"></i> Hentikan</button>
+    </form>
+  </div>
+  <div class="tw-px-5 tw-py-4">
+    <div class="progress" role="progressbar" aria-label="Progres pengujian" style="height: .6rem"><div class="progress-bar" id="p-bar" style="width: 0"></div></div>
+    <p class="tw-m-0 tw-mt-3 tw-text-sm tw-text-slate-600">
+      <span class="tw-font-semibold tw-text-emerald-600" id="p-lulus">0</span> lulus ·
+      <span class="tw-font-semibold tw-text-rose-600" id="p-gagal">0</span> gagal ·
+      <span class="tw-font-semibold tw-text-amber-600" id="p-batas">0</span> batas
+    </p>
+    <ul class="tw-m-0 tw-mt-3 tw-list-none tw-p-0 tw-space-y-1 tw-font-mono tw-text-xs tw-text-slate-600" id="p-daftar"></ul>
+    <pre class="tw-m-0 tw-mt-3 tw-whitespace-pre-wrap tw-rounded-lg tw-bg-rose-50 tw-p-3 tw-text-xs tw-text-rose-700" id="p-log" hidden></pre>
+  </div>
+{% endcall %}
+</div>
+
+{% if detail %}
+<div class="tw-mt-6">
+{% call card() %}
+  {% call card_header('Hasil pengujian ' ~ detail.waktu.strftime('%d/%m/%Y %H:%M'),
+                      detail.cakupan ~ (' · ukuran beban kecil' if detail.cepat else '') ~ ' · durasi ' ~ detail.durasi ~ ' menit') %}
+    {% if 'laporan' in detail.unduhan %}<a class="btn btn-sm btn-primary" href="{{ url_for('testing_download', nama=detail.nama, berkas='laporan') }}"><i class="bi bi-file-earmark-word"></i> Unduh laporan Word</a>{% endif %}
+    {% if 'csv' in detail.unduhan %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('testing_download', nama=detail.nama, berkas='csv') }}"><i class="bi bi-filetype-csv"></i> CSV</a>{% endif %}
+  {% endcall %}
+  {% if detail.galat %}
+  <p class="tw-m-0 tw-bg-rose-50 tw-px-5 tw-py-3 tw-text-sm tw-text-rose-700"><i class="bi bi-exclamation-triangle-fill"></i> Pengujian ini berhenti sebelum selesai karena galat pada skrip uji; hasilnya tidak lengkap.</p>
+  {% endif %}
+  <div class="tw-grid tw-grid-cols-2 lg:tw-grid-cols-4 tw-gap-3 tw-p-5">
+    {% for label, nilai, warna in [('Skenario', detail.baris | length, 'slate'), ('Lulus', detail.jumlah.Lulus, 'emerald'), ('Gagal', detail.jumlah.Gagal, 'rose'), ('Batas', detail.jumlah.Batas, 'amber')] %}
+    <div class="tw-rounded-xl tw-border tw-border-slate-200 tw-p-4">
+      <p class="tw-m-0 tw-text-xs tw-font-medium tw-text-slate-500">{{ label }}</p>
+      <p class="tw-m-0 tw-text-2xl tw-font-bold tw-tabular-nums {{ 'tw-text-slate-900' if warna == 'slate' else 'tw-text-' ~ warna ~ '-600' }}">{{ nilai }}</p>
+    </div>
+    {% endfor %}
+  </div>
+  <p class="tw-m-0 tw-px-5 tw-pb-4 tw-text-xs tw-text-slate-500"><strong>Lulus</strong>: sesuai harapan · <strong>Gagal</strong>: bug atau kelemahan · <strong>Batas</strong>: titik yang berasal dari rancangan (ambang aturan, kapasitas, data yang tidak tercatat di access log).</p>
+{% endcall %}
+</div>
+
+{% if banding %}
+<div class="tw-mt-6" id="banding">
+{% call card() %}
+  {% call card_header('Perbandingan', 'Sebelum: ' ~ pembanding.waktu.strftime('%d/%m/%Y %H:%M') ~ ' → sesudah: ' ~ detail.waktu.strftime('%d/%m/%Y %H:%M') ~ ' · ' ~ banding.bersama ~ ' skenario dibandingkan') %}
+    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('testing_page', lihat=detail.nama) }}">Tutup</a>
+  {% endcall %}
+  <p class="tw-m-0 tw-px-5 tw-py-3 tw-text-sm tw-text-slate-600">
+    <span class="tw-font-semibold tw-text-emerald-600">{{ banding.diperbaiki }}</span> skenario tidak lagi gagal ·
+    <span class="tw-font-semibold tw-text-rose-600">{{ banding.memburuk }}</span> menjadi gagal
+    {% if banding.tidak_dibandingkan %}· {{ banding.tidak_dibandingkan }} skenario hanya ada di salah satu hasil{% endif %}
+  </p>
+  {% if banding.berubah %}
+  <div class="table-responsive">
+    <table class="table align-middle tw-m-0 tw-text-sm">
+      <thead class="tw-text-xs tw-uppercase tw-tracking-wide"><tr><th>ID</th><th>Skenario</th><th>Sebelum</th><th>Sesudah</th></tr></thead>
+      <tbody>
+        {% for b in banding.berubah %}
+        <tr>
+          <td class="tw-font-mono tw-text-xs tw-whitespace-nowrap">{{ b.id }}</td>
+          <td>{{ b.skenario }}</td>
+          <td>{{ hasil_badge(b.sebelum) }}<div class="tw-mt-1 tw-text-xs tw-text-slate-500">{{ b.aktual_sebelum }}</div></td>
+          <td>{{ hasil_badge(b.sesudah) }}<div class="tw-mt-1 tw-text-xs tw-text-slate-500">{{ b.aktual_sesudah }}</div></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="tw-m-0 tw-px-5 tw-pb-4 tw-text-sm tw-text-slate-500">Tidak ada skenario yang berubah status.</p>
+  {% endif %}
+{% endcall %}
+</div>
+{% endif %}
+
+<div class="tw-mt-6">
+{% call card() %}
+  {{ card_header('Bug dan kelemahan yang ditemukan', detail.bug | length ~ ' temuan pada hasil ini') }}
+  {% if detail.bug %}
+  <div class="table-responsive">
+    <table class="table align-middle tw-m-0 tw-text-sm">
+      <thead class="tw-text-xs tw-uppercase tw-tracking-wide"><tr><th>No</th><th>Keparahan</th><th>Temuan</th><th>Bukti</th><th>Saran perbaikan</th></tr></thead>
+      <tbody>
+        {% for keparahan, temuan, bukti, saran, status in detail.bug %}
+        {% set warna = {'Tinggi': 'rose', 'Sedang': 'amber'}.get(keparahan, 'slate') %}
+        <tr>
+          <td class="tw-font-mono tw-text-xs tw-whitespace-nowrap">BUG-{{ '%02d' | format(loop.index) }}</td>
+          <td><span class="tw-rounded-md tw-px-2 tw-py-0.5 tw-text-xs tw-font-bold {{ 'tw-bg-slate-100 tw-text-slate-600' if warna == 'slate' else 'tw-bg-' ~ warna ~ '-50 tw-text-' ~ warna ~ '-700' }}">{{ keparahan }}</span></td>
+          <td class="tw-min-w-[18rem]">{{ temuan }}</td>
+          <td class="tw-font-mono tw-text-xs tw-text-slate-500">{{ bukti }}</td>
+          <td class="tw-min-w-[14rem] tw-text-xs tw-text-slate-500">{{ saran }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="tw-m-0 tw-p-5 tw-text-sm tw-text-slate-500">Tidak ada bug yang muncul pada cakupan pengujian ini.</p>
+  {% endif %}
+{% endcall %}
+</div>
+
+{% if detail.batas %}
+<div class="tw-mt-6">
+{% call card() %}
+  {{ card_header('Batas ketahanan sistem') }}
+  <div class="table-responsive">
+    <table class="table align-middle tw-m-0 tw-text-sm">
+      <thead class="tw-text-xs tw-uppercase tw-tracking-wide"><tr><th>Aspek</th><th>Titik batas yang ditemukan</th></tr></thead>
+      <tbody>{% for aspek, nilai in detail.batas %}<tr><td class="tw-font-medium tw-text-slate-900">{{ aspek }}</td><td class="tw-text-slate-600">{{ nilai }}</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+{% endcall %}
+</div>
+{% endif %}
+
+<div class="tw-mt-6">
+{% call card() %}
+  {% call card_header('Semua skenario', 'Masukan, hasil yang diharapkan, dan hasil aktual') %}
+    <div class="btn-group btn-group-sm" role="group" aria-label="Saring status">
+      {% for s in ['Semua', 'Gagal', 'Batas', 'Lulus'] %}
+      <button type="button" class="btn btn-outline-secondary js-saring {{ 'active' if s == 'Semua' }}" data-status="{{ s }}">{{ s }}</button>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  <div class="table-responsive" style="max-height: 32rem">
+    <table class="table align-middle tw-m-0 tw-text-sm">
+      <thead class="tw-text-xs tw-uppercase tw-tracking-wide"><tr><th>ID</th><th>Skenario</th><th>Masukan</th><th>Diharapkan</th><th>Hasil aktual</th><th>Status</th></tr></thead>
+      <tbody>
+        {% for b in detail.baris %}
+        <tr data-status="{{ b.status }}">
+          <td class="tw-font-mono tw-text-xs tw-whitespace-nowrap">{{ b.id }}</td>
+          <td class="tw-min-w-[14rem]">{{ b.skenario }}</td>
+          <td class="tw-text-xs tw-text-slate-500">{{ b.masukan }}</td>
+          <td class="tw-text-xs tw-text-slate-500">{{ b.harapan }}</td>
+          <td class="tw-text-xs tw-text-slate-600">{{ b.aktual }}</td>
+          <td>{{ hasil_badge(b.status) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endcall %}
+</div>
+{% endif %}
+
+<div class="tw-mt-6">
+{% call card() %}
+  {{ card_header('Riwayat pengujian', 'Bandingkan hasil sebelum dan sesudah perbaikan') }}
+  {% if riwayat %}
+  <div class="table-responsive">
+    <table class="table align-middle tw-m-0 tw-text-sm">
+      <thead class="tw-text-xs tw-uppercase tw-tracking-wide"><tr><th>Waktu</th><th>Cakupan</th><th>Lulus</th><th>Gagal</th><th>Batas</th><th>Durasi</th><th class="text-end">Aksi</th></tr></thead>
+      <tbody>
+        {% for h in riwayat %}
+        {% set dilihat = detail and h.nama == detail.nama %}
+        <tr>
+          <td class="tw-tabular-nums tw-whitespace-nowrap {{ 'tw-font-semibold tw-text-slate-900' if dilihat }}">{{ h.waktu.strftime('%d/%m/%Y %H:%M') }}{% if dilihat %} <span class="tw-text-xs tw-text-brand-600">(ditampilkan)</span>{% endif %}</td>
+          <td class="tw-text-slate-600">{{ h.cakupan }}{% if h.cepat %} <span class="tw-text-xs tw-text-slate-400">(kecil)</span>{% endif %}{% if h.galat %} <span class="tw-text-xs tw-text-rose-600">tidak lengkap</span>{% endif %}</td>
+          <td class="tw-tabular-nums tw-text-emerald-600">{{ h.jumlah.Lulus }}</td>
+          <td class="tw-tabular-nums tw-text-rose-600">{{ h.jumlah.Gagal }}</td>
+          <td class="tw-tabular-nums tw-text-amber-600">{{ h.jumlah.Batas }}</td>
+          <td class="tw-tabular-nums tw-text-slate-600">{{ h.durasi }} mnt</td>
+          <td class="text-end tw-whitespace-nowrap">
+            {% if not dilihat %}
+            <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('testing_page', lihat=h.nama) }}">Lihat</a>
+            {% if detail %}<a class="btn btn-sm btn-outline-secondary" title="Bandingkan hasil ini (sebelum) dengan yang ditampilkan (sesudah)" href="{{ url_for('testing_page', lihat=detail.nama, banding=h.nama) }}#banding">Bandingkan</a>{% endif %}
+            {% endif %}
+            {% if 'laporan' in h.unduhan %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('testing_download', nama=h.nama, berkas='laporan') }}" aria-label="Unduh laporan Word"><i class="bi bi-file-earmark-word"></i></a>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="tw-m-0 tw-p-5 tw-text-sm tw-text-slate-500">Belum ada hasil. Pilih salah satu pengujian di atas.</p>
+  {% endif %}
+{% endcall %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const el = id => document.getElementById(id);
+  const WARNA = { Lulus: 'tw-text-emerald-600', Gagal: 'tw-text-rose-600', Batas: 'tw-text-amber-600' };
+  let sedangBerjalan = {{ keadaan.berjalan | tojson }};
+
+  // Isi baris memakai textContent: hasil uji berisi contoh serangan yang tidak boleh dibaca sebagai HTML
+  function tampilkan(k) {
+    el('progres').hidden = !(k.berjalan || k.gagal_jalan || k.dihentikan);
+    if (!k.ada) return;
+    el('p-spinner').hidden = !k.berjalan;
+    el('p-stop').hidden = !k.berjalan;
+    el('p-judul').textContent = k.jenis + (k.berjalan ? ' sedang berjalan' : k.dihentikan ? ' dihentikan' : ' gagal dijalankan');
+    el('p-ket').textContent = k.berjalan
+      ? k.selesai + ' dari ±' + k.perkiraan + ' skenario' + (k.kelompok ? ' · bagian ' + k.kelompok : ' · menyiapkan')
+        + ' · ' + Math.floor(k.durasi / 60) + ' mnt ' + (k.durasi % 60) + ' dtk. Beberapa skenario beban memakan waktu lebih dari 1 menit.'
+      : k.selesai + ' skenario sempat dijalankan.';
+    el('p-bar').style.width = Math.min(100, Math.round(100 * k.selesai / k.perkiraan)) + '%';
+    el('p-lulus').textContent = k.jumlah.Lulus;
+    el('p-gagal').textContent = k.jumlah.Gagal;
+    el('p-batas').textContent = k.jumlah.Batas;
+    el('p-daftar').replaceChildren(...k.terbaru.map(b => {
+      const li = document.createElement('li');
+      const status = document.createElement('span');
+      status.className = 'tw-font-bold tw-mr-2 ' + (WARNA[b.status] || '');
+      status.textContent = b.status;
+      li.append(status, document.createTextNode(b.id + '  ' + b.skenario + ' → ' + b.aktual));
+      return li;
+    }));
+    el('p-log').hidden = !k.gagal_jalan;
+    el('p-log').textContent = k.log.join('\n');
+  }
+
+  async function pantau() {
+    try {
+      const r = await fetch('{{ url_for('testing_status') }}', { headers: { Accept: 'application/json' } });
+      if (r.ok) {
+        const k = await r.json();
+        if (sedangBerjalan && !k.berjalan && k.hasil_ada) {
+          location.href = '{{ url_for('testing_page') }}?lihat=' + encodeURIComponent(k.nama);
+          return;
+        }
+        if (sedangBerjalan && !k.berjalan) { location.reload(); return; }
+        sedangBerjalan = k.berjalan;
+        tampilkan(k);
+      }
+    } catch (e) { /* coba lagi pada putaran berikutnya */ }
+    if (sedangBerjalan) setTimeout(pantau, 2000);
+  }
+
+  tampilkan({{ keadaan | tojson }});
+  if (sedangBerjalan) pantau();
+
+  document.querySelectorAll('.js-saring').forEach(tombol => tombol.addEventListener('click', () => {
+    document.querySelectorAll('.js-saring').forEach(t => t.classList.toggle('active', t === tombol));
+    document.querySelectorAll('tbody tr[data-status]').forEach(tr =>
+      tr.hidden = tombol.dataset.status !== 'Semua' && tr.dataset.status !== tombol.dataset.status);
+  }));
+})();
+</script>
+{% endblock %}

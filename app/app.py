@@ -1,4 +1,5 @@
-from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify, Response
+from flask import (Flask, Response, abort, flash, jsonify, redirect, render_template, request, send_from_directory,
+                   session, url_for)
 from flask_sqlalchemy import SQLAlchemy
 from flask_wtf.csrf import CSRFProtect
 from sqlalchemy import create_engine, text, func, case, or_
@@ -25,6 +26,7 @@ from functools import wraps
 from dotenv import load_dotenv
 
 import logos
+import pengujian
 import priority as priority_engine
 import rules as rule_engine
 import security
@@ -776,6 +778,16 @@ def login_required(view):
     return wrapped
 
 
+def local_only(view):
+    """Hanya dari komputer yang menjalankan aplikasi, meskipun HOST dibuka untuk jaringan."""
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if request.remote_addr not in ('127.0.0.1', '::1'):
+            abort(403)
+        return view(*args, **kwargs)
+    return wrapped
+
+
 def display_host(url):
     return url.replace('https://', '').replace('http://', '').rstrip('/')
 
@@ -1484,6 +1496,59 @@ def rules_reset():
 # ============================================================
 # Laporan
 # ============================================================
+# ============================================================
+# Pengujian (simulasi serangan, pencarian bug, beban) dari web
+# ============================================================
+@app.route('/testing')
+@local_only
+@login_required
+def testing_page():
+    history = pengujian.riwayat()
+    detail = pengujian.muat(request.args.get('lihat')) or (history[0] if history else None)
+    other = pengujian.muat(request.args.get('banding'))
+    comparison = pengujian.bandingkan(other, detail) if other and detail else None
+    return render_template('pengujian.html', jenis=pengujian.JENIS, kendala=pengujian.kendala(),
+                           keadaan=pengujian.keadaan(), riwayat=history, detail=detail,
+                           pembanding=other, banding=comparison)
+
+
+@app.route('/testing/start', methods=['POST'])
+@local_only
+@login_required
+def testing_start():
+    problem = pengujian.mulai(request.form.get('jenis', ''), cepat=request.form.get('cepat') == '1')
+    flash(problem or "Pengujian dimulai.", "error" if problem else "success")
+    return redirect(url_for('testing_page'))
+
+
+@app.route('/testing/stop', methods=['POST'])
+@local_only
+@login_required
+def testing_stop():
+    stopped = pengujian.hentikan()
+    flash("Pengujian dihentikan." if stopped else "Tidak ada pengujian yang berjalan.", "success" if stopped else "error")
+    return redirect(url_for('testing_page'))
+
+
+@app.route('/api/testing/status')
+@local_only
+@login_required
+def testing_status():
+    return jsonify(pengujian.keadaan())
+
+
+@app.route('/testing/<nama>/<berkas>')
+@local_only
+@login_required
+def testing_download(nama, berkas):
+    if not pengujian.NAMA_FOLDER.match(nama) or berkas not in pengujian.UNDUHAN:
+        abort(404)
+    filename = pengujian.UNDUHAN[berkas]
+    stem, ext = os.path.splitext(filename)
+    return send_from_directory(os.path.join(pengujian.HASIL, nama), filename, as_attachment=True,
+                               download_name=f"{stem}_{nama.split('_', 1)[1]}{ext}")
+
+
 def parse_date(value, default):
     try:
         return datetime.strptime(value, '%Y-%m-%d')

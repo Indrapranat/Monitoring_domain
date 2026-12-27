@@ -27,3 +27,6 @@ database/
 
 # Model ML hasil pelatihan (dibuat ulang otomatis)
 instance/
+
+# Hasil pengujian ketahanan (dibuat dari menu Pengujian; simpan manual bila perlu)
+evaluation/hasil/ketahanan_*/

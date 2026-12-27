@@ -80,6 +80,12 @@ Pengaturan deteksi di `.env`: `CRS_PARANOIA_LEVEL` (1–4, bawaan 2) menentukan 
 | Ingin memakai MySQL padahal sedang SQLite | Nyalakan XAMPP, ubah `DATABASE_URL=mysql+pymysql://root:@localhost/monitoring_domain` di `.env` |
 | Tombol Akses Cepat tidak ada | Pastikan `DEV_MODE=true` di `.env` |
 
+## Menu Pengujian
+
+Menu **Pengujian** di dashboard menjalankan simulasi serangan, pencarian bug, dan uji beban, lalu menyediakan laporan Word dan CSV untuk diunduh. Syaratnya MySQL XAMPP menyala dan halaman dibuka dari komputer yang menjalankan aplikasi. Pengujian memakai database terpisah `monitoring_uji` dan Telegram tiruan, serta hanya menyerang server uji di 127.0.0.1.
+
+Lewat terminal: `env\Scripts\python.exe evaluation\ketahanan\uji_ketahanan.py` (tambahkan `--bagian C` untuk uji serangan saja). Hasil tersimpan di `evaluation/hasil/ketahanan_<waktu>/`.
+
 ## Struktur
 
 | Folder | Isi |
